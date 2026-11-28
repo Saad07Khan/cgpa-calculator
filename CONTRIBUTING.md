@@ -2,6 +2,8 @@
 
 Thank you for helping improve **CGPA Calculator** (`cgpa-calculator.rajchandra.me`)! This project is open source and used by students across VIT, Anna University, KTU, and SRMIST.
 
+> **Using an AI coding agent** (Claude Code, Codex, Gemini / Antigravity, Copilot, Cursor)? Point it at **[AGENTS.md](./AGENTS.md)** first — it documents every file contract, cache-buster rule, and test invariant enforced by this repository.
+
 ---
 
 ## Architecture Overview

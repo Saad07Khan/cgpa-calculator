@@ -1041,9 +1041,11 @@ test('src/css/app.css keeps .row-list single-column at all viewports and cleans 
   assert.doesNotMatch(css, /font-weight:\s*700/, 'Google Sans must stay at 400/500 with zero heavy 700 weights');
 });
 
-test('CONTRIBUTING.md and .github issue/PR templates exist and document required checks', () => {
+test('CONTRIBUTING.md, AGENTS.md, CLAUDE.md, and .github issue/PR templates exist and document required checks', () => {
   const requiredDocs = [
     'CONTRIBUTING.md',
+    'AGENTS.md',
+    'CLAUDE.md',
     '.github/PULL_REQUEST_TEMPLATE.md',
     '.github/ISSUE_TEMPLATE/bug_report.yml',
     '.github/ISSUE_TEMPLATE/grade_scale_update.yml',
@@ -1053,11 +1055,22 @@ test('CONTRIBUTING.md and .github issue/PR templates exist and document required
     assert.equal(repoFileExists(file), true, `Missing contributor doc/template: ${file}`);
   }
   const contributing = readRepoFile('CONTRIBUTING.md');
+  assert.match(contributing, /AGENTS\.md/);
   assert.match(contributing, /node --test/);
   assert.match(contributing, /serviceWorker\.js/);
   assert.match(contributing, /320×568/);
 
+  const agentsGuide = readRepoFile('AGENTS.md');
+  assert.match(agentsGuide, /node --test --experimental-test-coverage test\/\*\.test\.mjs/);
+  assert.match(agentsGuide, /CACHE_NAME/);
+  assert.match(agentsGuide, /test\/app-structure\.test\.mjs/);
+  assert.match(agentsGuide, /320×568/);
+
+  const claudeGuide = readRepoFile('CLAUDE.md');
+  assert.match(claudeGuide, /AGENTS\.md/);
+
   const prTemplate = readRepoFile('.github/PULL_REQUEST_TEMPLATE.md');
+  assert.match(prTemplate, /AGENTS\.md/);
   assert.match(prTemplate, /node --test test\/\*\.test\.mjs/);
   assert.match(prTemplate, /CACHE_NAME/);
 });
