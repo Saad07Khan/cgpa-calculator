@@ -12,6 +12,7 @@ import {
   renderAnnouncementBanner,
   renderPersonalPromo,
   resolveAnnouncementBanner,
+  resolvePromoAffiliation,
 } from './promos.js';
 
 const THEME_STORAGE_KEY = 'color-scheme';
@@ -19,6 +20,9 @@ const UI_VERSION_STORAGE_KEY = 'cgpa_ui_version';
 const SESSION_CALCS_KEY = 'cgpa_session_calcs';
 const SESSION_DWELL_KEY = 'cgpa_session_dwell_sec';
 const SESSION_MILESTONES_KEY = 'cgpa_session_milestones';
+const SESSION_APP_LAUNCHED_KEY = 'cgpa_app_launched';
+const SESSION_SHORTCUT_TRACKED_KEY = 'cgpa_shortcut_tracked';
+const VALID_UNIVERSITIES = Object.freeze(['vit', 'anna', 'ktu', 'srm']);
 const LEGACY_THEME_KEYS = ['ui_theme', 'theme'];
 const LEGACY_TAB_MAP = Object.freeze({
   qcc: 'gc',
@@ -62,6 +66,79 @@ export function getScoreBand(tab, score) {
   if (num >= 8) return '8_to_9';
   if (num >= 7) return '7_to_8';
   return 'below_7';
+}
+
+export function resolvePageUniversity({
+  bodyUniversity = 'vit',
+  pageType = '',
+  search = '',
+  isTargetPage = false,
+} = {}) {
+  if (String(pageType || '').trim().toLowerCase() === 'sitemap') {
+    return 'all';
+  }
+  if (isTargetPage && typeof search === 'string' && search) {
+    const rawUni = (new URLSearchParams(search).get('uni') || '').trim().toLowerCase();
+    if (VALID_UNIVERSITIES.includes(rawUni)) {
+      return rawUni;
+    }
+  }
+  return getUniversityConfig(bodyUniversity).id;
+}
+
+export function detectDisplayMode(
+  win = typeof window !== 'undefined' ? window : null,
+  doc = typeof document !== 'undefined' ? document : null
+) {
+  try {
+    if (String(doc?.referrer || '').startsWith('android-app://')) {
+      return 'twa';
+    }
+    if (win?.matchMedia?.('(display-mode: window-controls-overlay)')?.matches) {
+      return 'pwa_wco';
+    }
+    if (
+      win?.navigator?.standalone === true ||
+      win?.matchMedia?.('(display-mode: standalone)')?.matches ||
+      win?.matchMedia?.('(display-mode: fullscreen)')?.matches
+    ) {
+      return 'pwa_standalone';
+    }
+    if (win?.matchMedia?.('(display-mode: minimal-ui)')?.matches) {
+      return 'pwa_minimal_ui';
+    }
+  } catch {
+    // Ignore matchMedia errors
+  }
+  return 'browser';
+}
+
+export function classifyOutboundLink(rawHref) {
+  if (typeof rawHref !== 'string' || !rawHref.trim()) {
+    return { linkType: 'external', destinationDomain: '' };
+  }
+  try {
+    const parsed = new URL(rawHref);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'rajchandra.me') {
+      return { linkType: 'personal_site', destinationDomain: host };
+    }
+    if (host.endsWith('.rajchandra.me')) {
+      return { linkType: 'rajchandra_app', destinationDomain: host };
+    }
+    if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
+      return { linkType: 'linkedin', destinationDomain: host };
+    }
+    if (host === 'github.com' || host.endsWith('.github.com')) {
+      return { linkType: 'github', destinationDomain: host };
+    }
+    if (host === 'x.com' || host === 'twitter.com' || host.endsWith('.twitter.com')) {
+      return { linkType: 'twitter', destinationDomain: host };
+    }
+    return { linkType: 'external', destinationDomain: host };
+  } catch {
+    return { linkType: 'external', destinationDomain: '' };
+  }
 }
 
 function safeStorageGet(key) {
@@ -160,8 +237,39 @@ function createEl(tag, attrs = {}, text = null) {
 }
 
 function initApp() {
-  const universityKey = document.body?.dataset?.university || 'vit';
-  const config = getUniversityConfig(universityKey);
+  if (typeof window !== 'undefined' && window.__cgpaRedirecting === true) return;
+  const pageBootAt = Date.now();
+  const isSitemapPage = document.body?.dataset?.page === 'sitemap';
+  const isTargetPage = Boolean(document.getElementById('target-cgpa-form'));
+  const resolvedUniversity = resolvePageUniversity({
+    bodyUniversity: document.body?.dataset?.university || 'vit',
+    pageType: isSitemapPage ? 'sitemap' : '',
+    search: window.location?.search || '',
+    isTargetPage,
+  });
+  if (isTargetPage && document.body) {
+    document.body.dataset.university = resolvedUniversity;
+  }
+  const analyticsUniversity = isSitemapPage ? 'all' : resolvedUniversity;
+  const config = isSitemapPage
+    ? { id: 'all', name: 'CGPA Calculator' }
+    : getUniversityConfig(resolvedUniversity);
+
+  const bootCtx = window.__cgpaAnalyticsCtx || {};
+  let currentDisplayMode =
+    typeof bootCtx.display_mode === 'string' && bootCtx.display_mode
+      ? bootCtx.display_mode
+      : detectDisplayMode(window, document);
+  let currentIsPwa =
+    typeof bootCtx.is_pwa === 'boolean' ? bootCtx.is_pwa : currentDisplayMode !== 'browser';
+  const launchSource =
+    typeof bootCtx.launch_source === 'string' && bootCtx.launch_source
+      ? bootCtx.launch_source
+      : currentIsPwa
+        ? 'homescreen'
+        : 'web';
+  const shortcutSlug = typeof bootCtx.shortcut_slug === 'string' ? bootCtx.shortcut_slug : '';
+  let pageTab = isSitemapPage ? 'sitemap' : 'sc';
 
   // 1. Live Polite Announcer + Validation / ARIA Sync
   const announcer = document.createElement('div');
@@ -443,19 +551,31 @@ function initApp() {
 
   if (themeSelector) {
     themeSelector.addEventListener('change', (e) => {
+      const fromTheme = currentThemeMode;
       const next = e.target.value;
       applyTheme(next, { persist: true });
-      trackEvent('theme_changed', { theme: next, university: config.id });
+      trackEvent('theme_changed', {
+        theme: next,
+        from_theme: fromTheme,
+        control: 'select',
+        university: analyticsUniversity,
+      });
     });
   }
 
   if (themeToggleBtn) {
     const themeOrder = ['system', 'light', 'dark'];
     themeToggleBtn.addEventListener('click', () => {
+      const fromTheme = currentThemeMode;
       const idx = themeOrder.indexOf(currentThemeMode);
       const next = themeOrder[(idx + 1) % themeOrder.length];
       applyTheme(next, { persist: true });
-      trackEvent('theme_changed', { theme: next, university: config.id });
+      trackEvent('theme_changed', {
+        theme: next,
+        from_theme: fromTheme,
+        control: 'mobile_toggle',
+        university: analyticsUniversity,
+      });
     });
   }
 
@@ -466,15 +586,154 @@ function initApp() {
     }
   });
 
+  // Shared Shell: Footer Year, SW Registration, Share (Web Share + Desktop Copy Link), Header Brand & Footer Outbound
+  const yearEl = document.getElementById('thisYear');
+  if (yearEl) {
+    yearEl.textContent = String(new Date().getFullYear());
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/serviceWorker.js').catch((err) => {
+        console.error('ServiceWorker registration failed:', err);
+      });
+    });
+  }
+
+  const shareBtn = document.getElementById('share-app-btn');
+  const canWebShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const canCopyLink =
+    typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function';
+  if (shareBtn && (canWebShare || canCopyLink)) {
+    shareBtn.hidden = false;
+    const defaultShareLabel = (shareBtn.textContent || 'Share').trim() || 'Share';
+    let copyResetTimer = null;
+    shareBtn.addEventListener('click', async () => {
+      if (canWebShare) {
+        try {
+          await navigator.share({
+            title: document.title,
+            text: `Check out ${config.name} CGPA Calculator`,
+            url: window.location.href,
+          });
+          trackEvent('app_shared', {
+            university: analyticsUniversity,
+            calculator: pageTab,
+            method: 'web_share',
+          });
+        } catch (err) {
+          if (err?.name === 'AbortError') {
+            trackEvent('app_share_cancelled', {
+              university: analyticsUniversity,
+              calculator: pageTab,
+              method: 'web_share',
+            });
+          } else {
+            console.error('Share failed:', err);
+          }
+        }
+        return;
+      }
+
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        shareBtn.textContent = 'Copied!';
+        if (copyResetTimer !== null) window.clearTimeout(copyResetTimer);
+        copyResetTimer = window.setTimeout(() => {
+          shareBtn.textContent = defaultShareLabel;
+          copyResetTimer = null;
+        }, 1800);
+        trackEvent('app_shared', {
+          university: analyticsUniversity,
+          calculator: pageTab,
+          method: 'copy_link',
+        });
+      } catch (err) {
+        console.error('Copy link failed:', err);
+      }
+    });
+  }
+
+  const brandLink = document.querySelector('header.site-header a.brand[href]');
+  if (brandLink) {
+    brandLink.addEventListener('click', () => {
+      trackEvent('brand_link_clicked', {
+        from_tab: pageTab,
+        destination_path: brandLink.getAttribute('href') || '/',
+        university: analyticsUniversity,
+      });
+    });
+  }
+
+  const siteFooter = document.querySelector('footer.site-footer');
+  if (siteFooter) {
+    siteFooter.addEventListener('click', (e) => {
+      const link = e.target?.closest?.('a[href]');
+      if (!link) return;
+      const href = link.getAttribute('href') || '';
+      if (!/^https?:\/\//i.test(href)) return;
+      const { linkType, destinationDomain } = classifyOutboundLink(href);
+      trackEvent('outbound_link_clicked', {
+        link_type: linkType,
+        placement: 'footer',
+        destination_domain: destinationDomain,
+        university: analyticsUniversity,
+        calculator: pageTab,
+      });
+    });
+  }
+
+  if (isSitemapPage) {
+    document.addEventListener('click', (e) => {
+      const link = e.target?.closest?.('a[href]');
+      if (!link) return;
+      const href = link.getAttribute('href') || '';
+      if (!href.startsWith('/')) return;
+      let linkSection = 'sitemap_other';
+      if (link.closest('.uni-nav')) linkSection = 'header_nav';
+      else if (link.closest('.grade-table')) linkSection = 'sitemap_table';
+      else if (link.closest('.footer-links')) linkSection = 'footer_nav';
+      else if (href === '/sitemap.xml') linkSection = 'xml_sitemap';
+      else if (link.closest('header.site-header')) return;
+      trackEvent('sitemap_link_clicked', {
+        link_section: linkSection,
+        destination_path: href,
+        link_text: (link.textContent || '').trim(),
+        university: 'all',
+      });
+    });
+    return;
+  }
+
   // Usage-Pattern Calculation Tracker (Submit + Debounced Live Auto-Calc)
   const liveCalcTimers = new Map();
   const lastTrackedCalcSig = new Map();
+  const startedCalculators = new Set();
+  const calcStartTimes = new Map();
   let actionAdsUnlocked = false;
+
+  function markCalculatorInputStarted(tab) {
+    if (!tab || startedCalculators.has(tab)) return;
+    startedCalculators.add(tab);
+    calcStartTimes.set(tab, Date.now());
+    trackEvent('calculator_input_started', {
+      calculator: tab,
+      university: config.id,
+      entry_source: entrySource,
+      ui_version: 'v2',
+    });
+  }
+
+  function resetCalculatorInputTracking(tab) {
+    if (!tab) return;
+    startedCalculators.delete(tab);
+    calcStartTimes.delete(tab);
+  }
 
   function unlockPostCalcAds(trigger = 'calculation_completed') {
     if (actionAdsUnlocked) return;
     actionAdsUnlocked = true;
-    import('./ads-manager.js?v=26')
+    import('./ads-manager.js?v=27')
       .then((mod) => mod.unlockActionAds({ university: config.id, trigger }))
       .catch(() => {
         actionAdsUnlocked = false;
@@ -511,15 +770,19 @@ function initApp() {
 
   function emitCalculationEvents(tab, eventName, payload, score, trigger) {
     const sessionCalcIndex = nextSessionCalcIndex();
-    trackEvent(eventName, { ...payload, trigger });
+    const startedAt = calcStartTimes.get(tab) || pageBootAt;
+    const timeToCalcMs = Math.max(0, Date.now() - startedAt);
+    trackEvent(eventName, { ...payload, trigger, ui_version: 'v2' });
     trackEvent('calculation_completed', {
       calculator: tab,
       university: config.id,
+      ui_version: 'v2',
       trigger,
       score,
       score_band: getScoreBand(tab, score),
       entry_source: entrySource,
       session_calc_index: sessionCalcIndex,
+      time_to_calc_ms: timeToCalcMs,
     });
   }
 
@@ -576,12 +839,30 @@ function initApp() {
       clearPersonalPromo();
       return;
     }
+    const affiliation = resolvePromoAffiliation(promo.disclosure);
+    const scoreBand = getScoreBand(tab, result);
     const rendered = renderPersonalPromo(promoSlot, promo, {
+      context: { university: config.id, tab },
       onCtaClick: (clickedPromo) => {
+        const clickedAffiliation = resolvePromoAffiliation(clickedPromo.disclosure);
         trackEvent('promo_clicked', {
           promo_id: clickedPromo.id,
           tab,
           university: config.id,
+          disclosure: clickedPromo.disclosure || '',
+          affiliation: clickedAffiliation,
+          score_band: scoreBand,
+        });
+        window.trackPromotionSelected?.({
+          promotion_id: clickedPromo.id,
+          promotion_name: clickedPromo.title || clickedPromo.id,
+          creative_name: clickedPromo.badge || clickedPromo.title || clickedPromo.id,
+          creative_slot: 'post_calc_wow',
+          affiliation: clickedAffiliation,
+          item_list_name: tab,
+          university: config.id,
+          tab,
+          score_band: scoreBand,
         });
       },
       onDismiss: (dismissedPromo) => {
@@ -591,6 +872,7 @@ function initApp() {
           promo_id: dismissedPromo.id,
           tab,
           university: config.id,
+          affiliation: resolvePromoAffiliation(dismissedPromo.disclosure),
         });
       },
     });
@@ -601,6 +883,20 @@ function initApp() {
         promo_id: promo.id,
         tab,
         university: config.id,
+        disclosure: promo.disclosure || '',
+        affiliation,
+        score_band: scoreBand,
+      });
+      window.trackPromotionViewed?.({
+        promotion_id: promo.id,
+        promotion_name: promo.title || promo.id,
+        creative_name: promo.badge || promo.title || promo.id,
+        creative_slot: 'post_calc_wow',
+        affiliation,
+        item_list_name: tab,
+        university: config.id,
+        tab,
+        score_band: scoreBand,
       });
     }
   }
@@ -640,9 +936,13 @@ function initApp() {
 
   const availableTabIds = Array.from(tabMap.keys());
 
-  function activateTab(rawTabId, { updateHistory = false, scroll = false, trackChange = false } = {}) {
+  function activateTab(
+    rawTabId,
+    { updateHistory = false, scroll = false, trackChange = false, trigger = 'click' } = {}
+  ) {
     const target = resolveTabId(rawTabId, availableTabIds);
     if (!target) return null;
+    const previousTab = pageTab;
 
     for (const [id, entry] of tabMap.entries()) {
       const selected = id === target;
@@ -665,10 +965,24 @@ function initApp() {
       }
     }
 
-    if (trackChange) {
+    pageTab = target;
+
+    if (trackChange && target !== previousTab) {
       clearPersonalPromo();
       clearCalcTracking();
-      trackEvent('tab_change', { calculator: target, university: config.id });
+      trackEvent('tab_change', {
+        from_tab: previousTab,
+        calculator: target,
+        trigger,
+        university: config.id,
+        ui_version: 'v2',
+      });
+      trackEvent('page_view', {
+        university: config.id,
+        calculator: target,
+        entry_source: 'tab_switch',
+        ui_version: 'v2',
+      });
     }
 
     return target;
@@ -703,7 +1017,12 @@ function initApp() {
 
   window.addEventListener('popstate', () => {
     const param = new URLSearchParams(window.location.search).get('tab');
-    activateTab(param, { updateHistory: false, scroll: true, trackChange: false });
+    activateTab(param, {
+      updateHistory: false,
+      scroll: true,
+      trackChange: true,
+      trigger: 'popstate',
+    });
   });
 
   const initialSearchParams = new URLSearchParams(window.location.search);
@@ -714,7 +1033,7 @@ function initApp() {
     trackChange: false,
   });
 
-  const pageTab =
+  pageTab =
     activeTab ||
     document.querySelector('.mode-tab[aria-current="page"][data-tab]')?.dataset?.tab ||
     'sc';
@@ -728,6 +1047,7 @@ function initApp() {
     university: config.id,
     calculator: pageTab,
     entry_source: entrySource,
+    ui_version: 'v2',
     referrer: document.referrer,
   });
 
@@ -1052,7 +1372,9 @@ function initApp() {
     trackEvent('form_validation_error', {
       calculator: 'sc',
       university: config.id,
+      ui_version: 'v2',
       error_count: res.invalidRows?.length || 1,
+      error_type: res.invalidRows?.length ? 'partial_or_invalid_row' : 'empty_form',
     });
     let firstInvalid = null;
     if (res.invalidRows?.length) {
@@ -1094,6 +1416,7 @@ function initApp() {
     renumberGpaRows();
 
     gpaRowsContainer.addEventListener('change', (e) => {
+      markCalculatorInputStarted('sc');
       const row = e.target?.closest?.('.row-item');
       if (row) {
         const gradeSel = row.querySelector('select[data-field="grade"]');
@@ -1159,6 +1482,7 @@ function initApp() {
       hideResult(gpaResultBox, gpaValueEl, gpaMetaEl, gpaNextActionsEl);
       clearPersonalPromo();
       clearCalcTracking('sc');
+      resetCalculatorInputTracking('sc');
       trackEvent('calculator_reset', { calculator: 'sc', university: config.id });
     });
   }
@@ -1257,10 +1581,17 @@ function initApp() {
     if (!isSubmit) return res;
 
     setBanner(quickErrorBanner, res.error);
+    const isZeroTotalCredits =
+      res.invalidFields?.includes('prevCredits') &&
+      res.invalidFields?.includes('semCredits') &&
+      String(res.error || '').toLowerCase().includes('greater than 0');
     trackEvent('form_validation_error', {
       calculator: 'gc',
       university: config.id,
+      ui_version: 'v2',
       error_count: res.invalidFields?.length || 1,
+      error_type: isZeroTotalCredits ? 'zero_total_credits' : 'invalid_or_missing_field',
+      first_invalid_field: res.invalidFields?.[0] || '',
     });
     let firstInvalid = null;
     const invalidSet = new Set(res.invalidFields || []);
@@ -1282,6 +1613,7 @@ function initApp() {
 
   if (quickForm) {
     const handleQuickChange = () => {
+      markCalculatorInputStarted('gc');
       if (tcInput && cInput && tcInput.validity.valid && cInput.validity.valid) {
         if (Number(tcInput.value) + Number(cInput.value) > 0) {
           if (tcInput.getAttribute('aria-invalid') === 'true') clearErrorState(tcInput);
@@ -1306,6 +1638,7 @@ function initApp() {
       hideResult(quickResultBox, quickValueEl, quickMetaEl, quickNextActionsEl);
       clearPersonalPromo();
       clearCalcTracking('gc');
+      resetCalculatorInputTracking('gc');
       trackEvent('calculator_reset', { calculator: 'gc', university: config.id });
     });
 
@@ -1432,7 +1765,10 @@ function initApp() {
     trackEvent('form_validation_error', {
       calculator: 'ec',
       university: config.id,
+      ui_version: 'v2',
       error_count: res.invalidFields?.length || 1,
+      error_type: 'invalid_or_missing_field',
+      first_invalid_field: res.invalidFields?.[0] || '',
     });
     let firstInvalid = null;
     const invalidSet = new Set(res.invalidFields || []);
@@ -1453,7 +1789,10 @@ function initApp() {
   }
 
   if (ecForm) {
-    const handleEcChange = () => evaluateExpectedMarks({ isSubmit: false });
+    const handleEcChange = () => {
+      markCalculatorInputStarted('ec');
+      evaluateExpectedMarks({ isSubmit: false });
+    };
     ecForm.addEventListener('input', handleEcChange);
     ecForm.addEventListener('change', handleEcChange);
 
@@ -1468,6 +1807,7 @@ function initApp() {
       hideResult(ecResultBox, ecValueEl, ecMetaEl, ecNextActionsEl);
       clearPersonalPromo();
       clearCalcTracking('ec');
+      resetCalculatorInputTracking('ec');
       trackEvent('calculator_reset', { calculator: 'ec', university: config.id });
     });
   }
@@ -1656,10 +1996,17 @@ function initApp() {
     }
 
     setBanner(allSemErrorBanner, res.error);
+    const fcErrorType = !res.invalidRows?.length
+      ? 'empty_form'
+      : String(res.error || '').toLowerCase().includes('both')
+        ? 'partial_row'
+        : 'out_of_range';
     trackEvent('form_validation_error', {
       calculator: 'fc',
       university: config.id,
+      ui_version: 'v2',
       error_count: res.invalidRows?.length || 1,
+      error_type: fcErrorType,
     });
     let firstInvalid = null;
 
@@ -1715,6 +2062,7 @@ function initApp() {
     renumberSemRows();
 
     const handleSemChange = (e) => {
+      markCalculatorInputStarted('fc');
       const row = e.target?.closest?.('.row-item');
       if (row) {
         const gpaEl = row.querySelector('input[data-field="gpa"]');
@@ -1782,6 +2130,7 @@ function initApp() {
       hideResult(allSemResultBox, allSemValueEl, allSemMetaEl, allSemNextActionsEl);
       clearPersonalPromo();
       clearCalcTracking('fc');
+      resetCalculatorInputTracking('fc');
       trackEvent('calculator_reset', { calculator: 'fc', university: config.id });
     });
   }
@@ -1873,6 +2222,8 @@ function initApp() {
         {
           university: config.id,
           required_gpa: res.requiredGpa,
+          target_cgpa: Number(targetFieldMap.targetCgpa?.value || 0),
+          remaining_credits: Number(targetFieldMap.remainingCredits?.value || 0),
           status: res.status,
           total_credits: res.totalCredits,
         },
@@ -1891,7 +2242,10 @@ function initApp() {
     trackEvent('form_validation_error', {
       calculator: 'target',
       university: config.id,
+      ui_version: 'v2',
       error_count: res.invalidFields?.length || 1,
+      error_type: 'invalid_or_missing_field',
+      first_invalid_field: res.invalidFields?.[0] || '',
     });
     let firstInvalid = null;
     const invalidSet = new Set(res.invalidFields || []);
@@ -1910,7 +2264,10 @@ function initApp() {
   }
 
   if (targetForm) {
-    const handleTargetChange = () => evaluateTargetCgpa({ isSubmit: false });
+    const handleTargetChange = () => {
+      markCalculatorInputStarted('target');
+      evaluateTargetCgpa({ isSubmit: false });
+    };
     targetForm.addEventListener('input', handleTargetChange);
     targetForm.addEventListener('change', handleTargetChange);
     targetForm.addEventListener('submit', (e) => {
@@ -1925,6 +2282,7 @@ function initApp() {
       hideResult(targetResultBox, targetValueEl, targetMetaEl, targetNextActionsEl);
       clearPersonalPromo();
       clearCalcTracking('target');
+      resetCalculatorInputTracking('target');
       trackEvent('calculator_reset', { calculator: 'target', university: config.id });
     });
 
@@ -1955,27 +2313,30 @@ function initApp() {
     }
   }
 
-  // 8. PWA Registration, Install Prompt, Display Mode & Share Button, Footer Year
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/serviceWorker.js').catch((err) => {
-        console.error('ServiceWorker registration failed:', err);
-      });
-    });
-  }
-
+  // 8. PWA Install Funnel (Deduplicated), Display Mode, Offline Detection & Legacy UI Toggle
   let deferredPrompt = null;
+  let pwaInstallTracked = false;
   const installBtn = document.getElementById('install-app-btn');
   if (installBtn) {
     installBtn.hidden = true;
     installBtn.addEventListener('click', async () => {
       if (!deferredPrompt) return;
       installBtn.hidden = true;
+      trackEvent('pwa_install_clicked', { university: config.id, calculator: pageTab });
       try {
         await deferredPrompt.prompt?.();
         const choiceResult = await deferredPrompt.userChoice;
         if (choiceResult?.outcome === 'accepted') {
-          trackEvent('pwa_installed', { university: config.id });
+          if (!pwaInstallTracked) {
+            pwaInstallTracked = true;
+            trackEvent('pwa_installed', {
+              university: config.id,
+              source: 'install_button',
+              calculator: pageTab,
+            });
+          }
+        } else if (choiceResult?.outcome === 'dismissed') {
+          trackEvent('pwa_install_dismissed', { university: config.id, calculator: pageTab });
         }
       } catch {
         // Ignore prompt dismissal errors
@@ -1990,6 +2351,7 @@ function initApp() {
     if (installBtn) {
       installBtn.hidden = false;
     }
+    trackEvent('pwa_install_prompt_available', { university: config.id, calculator: pageTab });
   });
 
   window.addEventListener('appinstalled', () => {
@@ -1997,32 +2359,75 @@ function initApp() {
     if (installBtn) {
       installBtn.hidden = true;
     }
-    trackEvent('App Installed', { university: config.id });
+    if (!pwaInstallTracked) {
+      pwaInstallTracked = true;
+      trackEvent('pwa_installed', {
+        university: config.id,
+        source: 'browser_prompt',
+        calculator: pageTab,
+      });
+    }
   });
 
-  const standaloneQuery = window.matchMedia?.('(display-mode: standalone)');
-  let launchMode = 'browser tab';
-  if (window.navigator?.standalone === true) {
-    launchMode = 'standalone-ios';
-  } else if (standaloneQuery?.matches) {
-    launchMode = 'standalone';
+  setUserProperties({
+    university: config.id,
+    ui_version: 'v2',
+    display_mode: currentDisplayMode,
+    launch_mode: currentDisplayMode,
+    is_pwa: currentIsPwa,
+    app_surface: 'app',
+  });
+
+  if (safeSessionGet(SESSION_APP_LAUNCHED_KEY) !== '1') {
+    safeSessionSet(SESSION_APP_LAUNCHED_KEY, '1');
+    trackEvent('App Launched', {
+      mode: currentDisplayMode,
+      display_mode: currentDisplayMode,
+      is_pwa: currentIsPwa,
+      launch_source: launchSource,
+      university: config.id,
+      ui_version: 'v2',
+    });
   }
-  setUserProperties({ university: config.id, launch_mode: launchMode, ui_version: 'v2' });
-  trackEvent('App Launched', { mode: launchMode, university: config.id });
+
+  if (launchSource === 'shortcut' && safeSessionGet(SESSION_SHORTCUT_TRACKED_KEY) !== '1') {
+    safeSessionSet(SESSION_SHORTCUT_TRACKED_KEY, '1');
+    trackEvent('pwa_shortcut_launch', {
+      shortcut: shortcutSlug || pageTab,
+      university: config.id,
+      display_mode: currentDisplayMode,
+    });
+  }
+
+  let offlineTracked = false;
+  function trackOfflineSession() {
+    if (offlineTracked) return;
+    offlineTracked = true;
+    trackEvent('offline_session', {
+      calculator: pageTab,
+      university: config.id,
+      display_mode: currentDisplayMode,
+      is_pwa: currentIsPwa,
+    });
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    trackOfflineSession();
+  }
+  window.addEventListener('offline', trackOfflineSession);
+
+  try {
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.searchParams.get('ui') === 'v2') {
+      safeStorageSet(UI_VERSION_STORAGE_KEY, 'v2');
+      currentUrl.searchParams.delete('ui');
+      window.history.replaceState({}, '', currentUrl.toString());
+    }
+  } catch {
+    // Ignore URL cleanup errors
+  }
 
   const legacyUiLink = document.getElementById('legacy-ui-link');
   if (legacyUiLink) {
-    try {
-      const currentUrl = new URL(window.location.href);
-      if (currentUrl.searchParams.get('ui') === 'v2') {
-        safeStorageSet(UI_VERSION_STORAGE_KEY, 'v2');
-        currentUrl.searchParams.delete('ui');
-        window.history.replaceState({}, '', currentUrl.toString());
-      }
-    } catch {
-      // Ignore URL cleanup errors
-    }
-
     legacyUiLink.addEventListener('click', (e) => {
       e.preventDefault();
       safeStorageSet(UI_VERSION_STORAGE_KEY, 'legacy');
@@ -2043,34 +2448,26 @@ function initApp() {
     });
   }
 
-  standaloneQuery?.addEventListener?.('change', (evt) => {
-    const mode = evt.matches ? 'standalone' : 'browser tab';
-    trackEvent('Display mode changed', { mode, university: config.id });
-  });
-
-  const shareBtn = document.getElementById('share-app-btn');
-  if (shareBtn && typeof navigator.share === 'function') {
-    shareBtn.hidden = false;
-    shareBtn.addEventListener('click', async () => {
-      try {
-        await navigator.share({
-          title: document.title,
-          text: `Check out ${config.name} CGPA Calculator`,
-          url: window.location.href,
-        });
-        trackEvent('app_shared', { university: config.id });
-      } catch (err) {
-        if (err?.name !== 'AbortError') {
-          console.error('Share failed:', err);
-        }
-      }
+  const standaloneQuery = window.matchMedia?.('(display-mode: standalone)');
+  standaloneQuery?.addEventListener?.('change', () => {
+    const nextMode = detectDisplayMode(window, document);
+    currentDisplayMode = nextMode;
+    currentIsPwa = nextMode !== 'browser';
+    setUserProperties({
+      display_mode: nextMode,
+      launch_mode: nextMode,
+      is_pwa: currentIsPwa,
     });
-  }
-
-  const yearEl = document.getElementById('thisYear');
-  if (yearEl) {
-    yearEl.textContent = String(new Date().getFullYear());
-  }
+    if (!window['ga-disable-G-65WDQ61WWG'] && typeof window.gtag === 'function') {
+      window.gtag('set', { display_mode: nextMode, is_pwa: currentIsPwa });
+    }
+    trackEvent('display_mode_changed', {
+      mode: nextMode,
+      display_mode: nextMode,
+      is_pwa: currentIsPwa,
+      university: config.id,
+    });
+  });
 
   // 9. Lazy-Loaded & Theme-Synced Giscus Comments
   function initGiscusComments() {
@@ -2129,6 +2526,31 @@ function initApp() {
       script.setAttribute('data-theme', resolveGiscusTheme(currentThemeMode));
       script.setAttribute('data-lang', lang);
       container.appendChild(script);
+      trackEvent('giscus_loaded', {
+        university: config.id,
+        calculator: pageTab,
+        discussion_term: term.trim(),
+      });
+    }
+
+    if (typeof window.IntersectionObserver === 'function') {
+      let giscusViewed = false;
+      const viewObs = new window.IntersectionObserver(
+        (entries) => {
+          if (giscusViewed) return;
+          if (entries.some((entry) => entry.isIntersecting)) {
+            giscusViewed = true;
+            viewObs.disconnect();
+            trackEvent('giscus_viewed', {
+              university: config.id,
+              calculator: pageTab,
+              discussion_term: term.trim(),
+            });
+          }
+        },
+        { threshold: 0.35 }
+      );
+      viewObs.observe(target);
     }
 
     function startObserving() {
@@ -2227,7 +2649,7 @@ function initApp() {
     const mountAds = (trigger) => {
       if (started) return;
       started = true;
-      import('./ads-manager.js?v=26')
+      import('./ads-manager.js?v=27')
         .then((mod) => {
           mod.initManagedAds({ university: config.id, trigger });
         })
@@ -2265,18 +2687,44 @@ function initApp() {
     const customAnnouncement = resolveAnnouncementBanner(config.id);
     if (customAnnouncement) {
       bannerEl.removeAttribute('data-ad-managed');
+      const annAffiliation = resolvePromoAffiliation(customAnnouncement.disclosure);
       const shown = renderAnnouncementBanner(bannerEl, customAnnouncement, {
+        context: { university: config.id, tab: pageTab },
         onCtaClick: (item) => {
+          const itemId = item.id || 'custom-announcement';
           trackEvent('announcement_clicked', {
-            announcement_id: item.id || 'custom-announcement',
+            announcement_id: itemId,
             university: config.id,
+            affiliation: annAffiliation,
+          });
+          window.trackPromotionSelected?.({
+            promotion_id: itemId,
+            promotion_name: item.text || itemId,
+            creative_name: item.badge || 'Announcement',
+            creative_slot: 'announcement_banner',
+            affiliation: annAffiliation,
+            item_list_name: pageTab,
+            university: config.id,
+            tab: pageTab,
           });
         },
       });
       if (shown) {
+        const annId = customAnnouncement.id || 'custom-announcement';
         trackEvent('announcement_shown', {
-          announcement_id: customAnnouncement.id || 'custom-announcement',
+          announcement_id: annId,
           university: config.id,
+          affiliation: annAffiliation,
+        });
+        window.trackPromotionViewed?.({
+          promotion_id: annId,
+          promotion_name: customAnnouncement.text || annId,
+          creative_name: customAnnouncement.badge || 'Announcement',
+          creative_slot: 'announcement_banner',
+          affiliation: annAffiliation,
+          item_list_name: pageTab,
+          university: config.id,
+          tab: pageTab,
         });
       }
       return;

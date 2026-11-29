@@ -638,13 +638,16 @@ test('Desktop opt-in mounts rail slot once with staging data-adtest, status sync
   assert.equal(slot.slotEl.hidden, false);
   assert.equal(env.win.adsbygoogle.length, 1);
 
-  // MutationObserver: pending -> filled removes is-loading
+  // MutationObserver: pending -> viewability NOT yet observing; filled removes is-loading and attaches IntersectionObserver
+  assert.equal(env.intersectionObservers.length, 0);
   ins.setAttribute('data-ad-status', 'pending');
   env.mutationObservers[0].trigger();
+  assert.equal(env.intersectionObservers.length, 0);
   ins.setAttribute('data-ad-status', 'filled');
   env.mutationObservers[0].trigger();
   assert.equal(slot.slotEl.classList.contains('is-loading'), false);
   assert.equal(slot.slotEl.classList.contains('is-unfilled'), false);
+  assert.equal(env.intersectionObservers.length, 1);
 
   // IntersectionObserver viewability dwell cancellation + confirmation
   env.intersectionObservers[0].trigger([{ isIntersecting: true, intersectionRatio: 0.6 }]);
@@ -656,12 +659,14 @@ test('Desktop opt-in mounts rail slot once with staging data-adtest, status sync
   fn();
   assert.equal(env.trackEvents.some((e) => e.name === 'ad_slot_viewable'), true);
 
-  // Unfilled state on fresh slot sets .is-unfilled and clears .is-loading
+  // Unfilled state on fresh slot sets .is-unfilled, clears .is-loading, and NEVER starts viewability observer
   const unfilledSlot = createOptInSlot({ id: 'ad-slot-optin' });
   const unfilledEnv = createEnvironment({ slot: unfilledSlot, width: 375 });
   activateOptInAd({ university: 'anna', doc: unfilledEnv.doc, win: unfilledEnv.win });
+  assert.equal(unfilledEnv.intersectionObservers.length, 0);
   unfilledSlot.frame.children[0].setAttribute('data-ad-status', 'unfilled');
   unfilledEnv.mutationObservers[0].trigger();
+  assert.equal(unfilledEnv.intersectionObservers.length, 0);
   assert.equal(unfilledSlot.slotEl.classList.contains('is-unfilled'), true);
   assert.equal(unfilledSlot.slotEl.classList.contains('is-loading'), false);
   assert.equal(unfilledEnv.trackEvents.at(-1).name, 'ad_slot_unfilled');
@@ -1063,4 +1068,66 @@ test('data-ad-load="action" stays hidden on boot and mounts once on unlockAction
   const prevInit = initManagedAds({ doc: prevEnv.doc, win: prevEnv.win });
   assert.equal(prevInit.mountedCount, 1);
   assert.equal(prevActionSlot.slotEl.hidden, false);
+});
+
+test('Blocked AdSense script immediately reports script_blocked on later lazy/action slots and handles script load/pre-filled fast-paths', () => {
+  const eagerSlot = createOptInSlot({
+    id: 'ad-slot-optin',
+    location: 'left-rail-primary',
+    desktopSlot: '7637288848',
+    adLoad: 'eager',
+  });
+  const actionSlot = createOptInSlot({
+    id: 'ad-slot-post-calc',
+    location: 'post-calc',
+    desktopSlot: '4654433674',
+    mobileSlot: '6993669367',
+    adLoad: 'action',
+  });
+  const env = createEnvironment({
+    slot: eagerSlot,
+    managedSlots: [eagerSlot.slotEl, actionSlot.slotEl],
+    width: 1440,
+  });
+  env.doc.querySelectorAll = (sel) => {
+    if (sel === '.ad-slot[data-ad-managed="true"]') return [eagerSlot.slotEl, actionSlot.slotEl];
+    if (sel === '.ad-slot[data-ad-managed="true"][data-ad-load="action"]') return [actionSlot.slotEl];
+    return [];
+  };
+
+  initManagedAds({ university: 'vit', doc: env.doc, win: env.win });
+  assert.equal(env.headChildren.length, 1);
+  assert.equal(env.win.adsbygoogle.length, 1);
+
+  // Adblocker blocks adsbygoogle.js -> eager slot receives script_blocked
+  env.headChildren[0].dispatchEvent('error');
+  assert.equal(eagerSlot.slotEl.hidden, true);
+  assert.equal(
+    env.trackEvents.some((e) => e.name === 'ad_slot_unfilled' && e.props.reason === 'script_blocked' && e.props.location === 'left-rail-primary'),
+    true
+  );
+
+  // Later action slot mounts AFTER script already errored -> immediately reports script_blocked without pushing adsbygoogle
+  const unlockRes = unlockActionAds({ university: 'vit', trigger: 'submit_calc', doc: env.doc, win: env.win });
+  assert.equal(unlockRes.mountedCount, 0);
+  assert.equal(actionSlot.slotEl.hidden, true);
+  assert.equal(env.win.adsbygoogle.length, 1);
+  assert.equal(
+    env.trackEvents.some((e) => e.name === 'ad_slot_unfilled' && e.props.reason === 'script_blocked' && e.props.location === 'post-calc'),
+    true
+  );
+
+  // Script load event clears pending error callbacks and already-filled ins fast-path fires filled + viewability immediately
+  const fastSlot = createOptInSlot({ id: 'ad-slot-fast', desktopSlot: '7637288848' });
+  const fastEnv = createEnvironment({ slot: fastSlot, width: 1440 });
+  const origCreate = fastEnv.doc.createElement.bind(fastEnv.doc);
+  fastEnv.doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (tag === 'ins') el.setAttribute('data-ad-status', 'filled');
+    return el;
+  };
+  mountManagedSlot(fastSlot.slotEl, { university: 'vit', doc: fastEnv.doc, win: fastEnv.win });
+  fastEnv.headChildren[0].dispatchEvent('load');
+  assert.equal(fastEnv.trackEvents.some((e) => e.name === 'ad_slot_filled'), true);
+  assert.equal(fastEnv.intersectionObservers.length, 1);
 });

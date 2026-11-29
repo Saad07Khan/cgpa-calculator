@@ -123,6 +123,50 @@ export function isSafeHttpUrl(rawUrl) {
   }
 }
 
+export function isInternalRajchandraUrl(rawUrl) {
+  if (!isSafeHttpUrl(rawUrl)) return false;
+  const host = new URL(rawUrl).hostname.toLowerCase();
+  return host === 'rajchandra.me' || host.endsWith('.rajchandra.me');
+}
+
+export function resolvePromoAffiliation(disclosure) {
+  const normalized = typeof disclosure === 'string' ? disclosure.trim().toLowerCase() : '';
+  if (normalized === 'affiliate') return 'affiliate';
+  if (normalized === 'sponsored') return 'sponsor';
+  return 'raj_chandra';
+}
+
+export function resolveLinkRel(rawUrl, disclosure) {
+  const isAffiliate = resolvePromoAffiliation(disclosure) === 'affiliate';
+  if (isInternalRajchandraUrl(rawUrl)) {
+    return isAffiliate ? 'noopener sponsored' : 'noopener';
+  }
+  return isAffiliate ? 'noopener noreferrer sponsored' : 'noopener noreferrer';
+}
+
+export function resolvePromoCtaUrl(promo, context = null) {
+  const rawUrl = promo?.ctaUrl;
+  if (!isSafeHttpUrl(rawUrl)) return '';
+  if (!context || typeof context !== 'object' || !isInternalRajchandraUrl(rawUrl)) {
+    return rawUrl;
+  }
+  const uni =
+    typeof context.university === 'string'
+      ? context.university.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '')
+      : '';
+  const tab =
+    typeof context.tab === 'string'
+      ? context.tab.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '')
+      : '';
+  if (!uni && !tab) return rawUrl;
+  const parsed = new URL(rawUrl);
+  if (parsed.searchParams.get('utm_source') === 'cgpa-calculator' && !parsed.searchParams.has('utm_content')) {
+    const content = [uni, tab].filter(Boolean).join('_');
+    parsed.searchParams.set('utm_content', content);
+  }
+  return parsed.toString();
+}
+
 export function expandTabs(tabs) {
   const expanded = new Set();
   if (!Array.isArray(tabs)) return expanded;
@@ -255,10 +299,15 @@ function clearPromoContainer(container) {
   }
 }
 
-export function renderPersonalPromo(container, promo, { onCtaClick, onDismiss, doc = document } = {}) {
+export function renderPersonalPromo(
+  container,
+  promo,
+  { onCtaClick, onDismiss, doc = document, context = null } = {}
+) {
   if (!container) return false;
 
-  if (!promo || !isSafeHttpUrl(promo.ctaUrl)) {
+  const ctaUrl = resolvePromoCtaUrl(promo, context);
+  if (!promo || !ctaUrl) {
     container.hidden = true;
     clearPromoContainer(container);
     return false;
@@ -306,14 +355,12 @@ export function renderPersonalPromo(container, promo, { onCtaClick, onDismiss, d
 
   const cta = doc.createElement('a');
   cta.className = 'btn btn-secondary personal-promo-cta';
-  cta.setAttribute('href', promo.ctaUrl);
+  cta.setAttribute('href', ctaUrl);
   cta.setAttribute('target', '_blank');
-  const isAffiliate =
-    typeof promo.disclosure === 'string' && promo.disclosure.trim().toLowerCase() === 'affiliate';
-  cta.setAttribute('rel', isAffiliate ? 'noopener noreferrer sponsored' : 'noopener noreferrer');
+  cta.setAttribute('rel', resolveLinkRel(ctaUrl, promo.disclosure));
   cta.textContent = promo.ctaLabel || 'Learn more ↗';
   cta.addEventListener('click', () => {
-    onCtaClick?.(promo);
+    onCtaClick?.(promo, ctaUrl);
   });
 
   card.append(meta, title, body, cta);
@@ -353,7 +400,7 @@ export function resolveAnnouncementBanner(university, config = ANNOUNCEMENT_BANN
 export function renderAnnouncementBanner(
   container,
   announcement,
-  { onCtaClick, doc = document } = {}
+  { onCtaClick, doc = document, context = null } = {}
 ) {
   if (!container) return false;
   const text = typeof announcement?.text === 'string' ? announcement.text.trim() : '';
@@ -380,17 +427,15 @@ export function renderAnnouncementBanner(
   bar.appendChild(message);
 
   if (announcement.ctaUrl) {
+    const ctaUrl = resolvePromoCtaUrl(announcement, context);
     const cta = doc.createElement('a');
     cta.className = 'btn btn-secondary announcement-cta';
-    cta.setAttribute('href', announcement.ctaUrl);
+    cta.setAttribute('href', ctaUrl);
     cta.setAttribute('target', '_blank');
-    const isAffiliate =
-      typeof announcement.disclosure === 'string' &&
-      announcement.disclosure.trim().toLowerCase() === 'affiliate';
-    cta.setAttribute('rel', isAffiliate ? 'noopener noreferrer sponsored' : 'noopener noreferrer');
+    cta.setAttribute('rel', resolveLinkRel(ctaUrl, announcement.disclosure));
     cta.textContent = announcement.ctaLabel || 'Learn more ↗';
     cta.addEventListener('click', () => {
-      onCtaClick?.(announcement);
+      onCtaClick?.(announcement, ctaUrl);
     });
     bar.appendChild(cta);
   }

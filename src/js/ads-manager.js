@@ -10,6 +10,8 @@ export const REWARDED_AD_UNIT_PATH = '';
 
 const mountedSlots = new WeakSet();
 const lazyObservers = new WeakMap();
+const scriptLoadStates = new WeakMap();
+const scriptErrorListeners = new WeakMap();
 
 export function getViewportBucket(viewportWidth) {
   if (viewportWidth >= 1120) return 'desktop';
@@ -215,6 +217,20 @@ function trackAdEvent(win, name, props) {
 }
 
 function observeAdStatus(insEl, slotEl, meta, win) {
+  let viewabilityStarted = false;
+  const startViewabilityOnce = () => {
+    if (viewabilityStarted) return;
+    viewabilityStarted = true;
+    observeAdViewability(slotEl, meta, win);
+  };
+
+  if (insEl.getAttribute('data-ad-status') === 'filled') {
+    slotEl.classList.remove('is-loading', 'is-unfilled');
+    trackAdEvent(win, 'ad_slot_filled', meta);
+    startViewabilityOnce();
+    return;
+  }
+
   if (typeof win?.MutationObserver !== 'function') return;
 
   const observer = new win.MutationObserver(() => {
@@ -222,6 +238,7 @@ function observeAdStatus(insEl, slotEl, meta, win) {
     if (status === 'filled') {
       slotEl.classList.remove('is-loading', 'is-unfilled');
       trackAdEvent(win, 'ad_slot_filled', meta);
+      startViewabilityOnce();
       observer.disconnect();
     } else if (status === 'unfilled') {
       slotEl.classList.remove('is-loading');
@@ -301,25 +318,53 @@ function renderPreviewSlot(slotEl, doc, slotId, viewportWidth) {
   mountIntoFrame(slotEl, box);
 }
 
+function markSlotBlocked(slotEl, meta, win) {
+  slotEl.classList.remove('is-loading');
+  slotEl.classList.add('is-unfilled');
+  slotEl.hidden = true;
+  trackAdEvent(win, 'ad_slot_unfilled', {
+    ...meta,
+    reason: 'script_blocked',
+  });
+}
+
+function wireScriptStateTracking(scriptEl) {
+  if (scriptErrorListeners.has(scriptEl)) return;
+  const callbacks = new Set();
+  scriptErrorListeners.set(scriptEl, callbacks);
+  if (!scriptLoadStates.has(scriptEl)) {
+    scriptLoadStates.set(scriptEl, 'loading');
+  }
+  scriptEl.addEventListener?.('load', () => {
+    scriptLoadStates.set(scriptEl, 'loaded');
+    callbacks.clear();
+  });
+  scriptEl.addEventListener?.('error', () => {
+    scriptLoadStates.set(scriptEl, 'blocked');
+    const pending = Array.from(callbacks);
+    callbacks.clear();
+    for (const cb of pending) cb();
+  });
+}
+
 function ensureAdSenseScript(doc, win, slotEl, meta) {
-  const attachErrorHandler = (scriptEl) => {
-    scriptEl.addEventListener?.('error', () => {
-      slotEl.classList.remove('is-loading');
-      slotEl.classList.add('is-unfilled');
-      slotEl.hidden = true;
-      trackAdEvent(win, 'ad_slot_unfilled', {
-        ...meta,
-        reason: 'script_blocked',
-      });
-    });
+  let reportedBlocked = false;
+  const onBlocked = () => {
+    if (reportedBlocked) return;
+    reportedBlocked = true;
+    markSlotBlocked(slotEl, meta, win);
   };
 
   const existing = doc.querySelector?.(
     'script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]'
   );
   if (existing) {
-    attachErrorHandler(existing);
-    return existing;
+    wireScriptStateTracking(existing);
+    if (scriptLoadStates.get(existing) === 'blocked') {
+      return { script: existing, blocked: true, onBlocked };
+    }
+    scriptErrorListeners.get(existing).add(onBlocked);
+    return { script: existing, blocked: false, onBlocked };
   }
 
   const script = doc.createElement('script');
@@ -327,9 +372,10 @@ function ensureAdSenseScript(doc, win, slotEl, meta) {
   script.async = true;
   script.crossOrigin = 'anonymous';
   script.fetchPriority = 'low';
-  attachErrorHandler(script);
+  wireScriptStateTracking(script);
+  scriptErrorListeners.get(script).add(onBlocked);
   (doc.head || doc.body || doc.documentElement).appendChild(script);
-  return script;
+  return { script, blocked: false, onBlocked };
 }
 
 export function mountManagedSlot(
@@ -376,7 +422,13 @@ export function mountManagedSlot(
   };
 
   slotEl.classList?.add('is-loading');
-  ensureAdSenseScript(doc, win, slotEl, meta);
+  const scriptStatus = ensureAdSenseScript(doc, win, slotEl, meta);
+
+  if (scriptStatus.blocked) {
+    trackAdEvent(win, 'ad_slot_requested', meta);
+    scriptStatus.onBlocked();
+    return { preview: false, activated: false, blocked: true, slot: slotId };
+  }
 
   const ins = doc.createElement('ins');
   ins.className = 'adsbygoogle';
@@ -400,7 +452,6 @@ export function mountManagedSlot(
 
   trackAdEvent(win, 'ad_slot_requested', meta);
   observeAdStatus(ins, slotEl, meta, win);
-  observeAdViewability(slotEl, meta, win);
 
   return { preview: false, activated: true, slot: slotId };
 }

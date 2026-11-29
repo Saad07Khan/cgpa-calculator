@@ -2,7 +2,7 @@
   "name": "Anna University CGPA Calculator",
   "short_name": "Anna CGPA",
   "description": "Accurate Anna University GPA and CGPA calculator with official grade points. Over 1M+ views since 2017 and trusted by engineering students for over 9+ years.",
-  "start_url": "/college/anna-university.html?utm_source=launch&utm_medium=pwa",
+  "start_url": "/college/anna-university.html?pwa_launch=homescreen",
   "scope": "/",
   "display": "standalone",
   "background_color": "#f6f5f0",
@@ -13,7 +13,7 @@
       "name": "Compute Semester GPA",
       "short_name": "GPA",
       "description": "Calculate your Anna University semester GPA",
-      "url": "/college/anna-university.html?tab=sc&utm_source=homescreen",
+      "url": "/college/anna-university.html?tab=sc&pwa_launch=shortcut_gpa",
       "icons": [
         {
           "src": "/src/images/shortcuts/gpa-96x96.png",
@@ -26,7 +26,7 @@
       "name": "Quick CGPA Calculator",
       "short_name": "Quick CGPA",
       "description": "Estimate your cumulative CGPA after this semester",
-      "url": "/college/anna-university.html?tab=gc&utm_source=homescreen",
+      "url": "/college/anna-university.html?tab=gc&pwa_launch=shortcut_quick_cgpa",
       "icons": [
         {
           "src": "/src/images/shortcuts/qcc-96x96.png",

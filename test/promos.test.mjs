@@ -7,6 +7,7 @@ import {
   PERSONAL_PROMOS_ENABLED,
   TAB_ALIASES,
   expandTabs,
+  isInternalRajchandraUrl,
   isSafeHttpUrl,
   matchPromo,
   matchPromos,
@@ -16,6 +17,9 @@ import {
   renderAnnouncementBanner,
   renderPersonalPromo,
   resolveAnnouncementBanner,
+  resolveLinkRel,
+  resolvePromoAffiliation,
+  resolvePromoCtaUrl,
 } from '../src/js/promos.js';
 
 function createFakeElement(tagName) {
@@ -99,6 +103,60 @@ test('isSafeHttpUrl allows only http/https URLs and rejects unsafe schemes or ma
   assert.equal(isSafeHttpUrl('   '), false);
   assert.equal(isSafeHttpUrl(null), false);
   assert.equal(isSafeHttpUrl(42), false);
+});
+
+test('internal rajchandra.me detection, rel resolution, affiliation, and dynamic utm_content work cleanly', () => {
+  assert.equal(isInternalRajchandraUrl('https://rajchandra.me/'), true);
+  assert.equal(isInternalRajchandraUrl('https://day20.rajchandra.me/students/'), true);
+  assert.equal(isInternalRajchandraUrl('https://notrajchandra.me/'), false);
+  assert.equal(isInternalRajchandraUrl('https://linkedin.com/in/rajchandra3/'), false);
+  assert.equal(isInternalRajchandraUrl('javascript:alert(1)'), false);
+
+  assert.equal(resolvePromoAffiliation('By Raj Chandra'), 'raj_chandra');
+  assert.equal(resolvePromoAffiliation('Affiliate'), 'affiliate');
+  assert.equal(resolvePromoAffiliation('Sponsored'), 'sponsor');
+  assert.equal(resolvePromoAffiliation(null), 'raj_chandra');
+
+  assert.equal(resolveLinkRel('https://day20.rajchandra.me/students/', 'By Raj Chandra'), 'noopener');
+  assert.equal(resolveLinkRel('https://day20.rajchandra.me/students/', 'Affiliate'), 'noopener sponsored');
+  assert.equal(resolveLinkRel('https://www.linkedin.com/in/rajchandra3/', 'By Raj Chandra'), 'noopener noreferrer');
+  assert.equal(resolveLinkRel('https://example.com/deal', 'Affiliate'), 'noopener noreferrer sponsored');
+
+  const day20 = PERSONAL_PROMOS.find((p) => p.id === 'personal-day20');
+  assert.equal(
+    resolvePromoCtaUrl(day20, { university: 'vit', tab: 'sc' }),
+    'https://day20.rajchandra.me/students/?utm_source=cgpa-calculator&utm_medium=wow-promo&utm_campaign=personal_promo&utm_content=vit_sc'
+  );
+  assert.equal(
+    resolvePromoCtaUrl(day20, { university: 'ANNA', tab: 'target' }),
+    'https://day20.rajchandra.me/students/?utm_source=cgpa-calculator&utm_medium=wow-promo&utm_campaign=personal_promo&utm_content=anna_target'
+  );
+  // Preserves existing utm_content and skips non-internal or contextless calls
+  assert.equal(
+    resolvePromoCtaUrl(
+      { ctaUrl: 'https://day20.rajchandra.me/?utm_source=cgpa-calculator&utm_content=fixed' },
+      { university: 'vit', tab: 'gc' }
+    ),
+    'https://day20.rajchandra.me/?utm_source=cgpa-calculator&utm_content=fixed'
+  );
+  assert.equal(
+    resolvePromoCtaUrl(day20, { university: '', tab: '' }),
+    day20.ctaUrl
+  );
+  assert.equal(
+    resolvePromoCtaUrl(day20, { university: 123, tab: null }),
+    day20.ctaUrl
+  );
+  assert.equal(
+    resolvePromoCtaUrl({ ctaUrl: 'https://rajchandra.me/?utm_source=other' }, { university: 'vit', tab: 'sc' }),
+    'https://rajchandra.me/?utm_source=other'
+  );
+  assert.equal(
+    resolvePromoCtaUrl({ ctaUrl: 'https://www.linkedin.com/in/rajchandra3/' }, { university: 'vit', tab: 'sc' }),
+    'https://www.linkedin.com/in/rajchandra3/'
+  );
+  assert.equal(resolvePromoCtaUrl({ ctaUrl: 'javascript:bad()' }, { university: 'vit', tab: 'sc' }), '');
+  assert.equal(resolvePromoCtaUrl(null), '');
 });
 
 test('expandTabs maps aliases and lowercased tab IDs into a Set', () => {
@@ -401,8 +459,31 @@ test('renderPersonalPromo mounts safe DOM, sets affiliate rel, fires callbacks, 
   assert.equal(cta.className, 'btn btn-secondary personal-promo-cta');
   assert.equal(cta.getAttribute('href'), day20.ctaUrl);
   assert.equal(cta.getAttribute('target'), '_blank');
-  assert.equal(cta.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(cta.getAttribute('rel'), 'noopener');
   assert.equal(cta.textContent, day20.ctaLabel);
+
+  // Rendering with context appends utm_content=<uni>_<tab> for Day20
+  assert.equal(
+    renderPersonalPromo(container, day20, {
+      doc,
+      context: { university: 'ktu', tab: 'gc' },
+      onCtaClick: (p) => clicks.push(p.id),
+      onDismiss: (p) => dismissals.push(p.id),
+    }),
+    true
+  );
+  const ctxCard = container.children[0];
+  const ctxCta = ctxCard.children[3];
+  assert.equal(
+    ctxCta.getAttribute('href'),
+    'https://day20.rajchandra.me/students/?utm_source=cgpa-calculator&utm_medium=wow-promo&utm_campaign=personal_promo&utm_content=ktu_gc'
+  );
+  assert.equal(ctxCta.getAttribute('rel'), 'noopener');
+
+  // External promo keeps noopener noreferrer
+  const linkedinPromo = PERSONAL_PROMOS.find((p) => p.id === 'personal-linkedin');
+  assert.equal(renderPersonalPromo(container, linkedinPromo, { doc }), true);
+  assert.equal(container.children[0].children[3].getAttribute('rel'), 'noopener noreferrer');
 
   cta.click();
   assert.deepEqual(clicks, ['personal-day20']);
@@ -506,7 +587,7 @@ test('resolveAnnouncementBanner & renderAnnouncementBanner handle default disabl
   assert.equal(bar.getAttribute('data-announcement-id'), 'vit-banner');
   assert.equal(bar.children[0].textContent, 'Update');
   assert.equal(bar.children[1].textContent, 'FAT schedule updated!');
-  assert.equal(bar.children[2].getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(bar.children[2].getAttribute('rel'), 'noopener');
   bar.children[2].click();
   assert.deepEqual(clicked, ['vit-banner']);
 

@@ -5,7 +5,14 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
-import { resolveTabId, resolveGiscusTheme, getScoreBand } from '../src/js/app.js';
+import {
+  resolveTabId,
+  resolveGiscusTheme,
+  getScoreBand,
+  resolvePageUniversity,
+  detectDisplayMode,
+  classifyOutboundLink,
+} from '../src/js/app.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -18,36 +25,41 @@ function repoFileExists(relPath) {
   return fs.existsSync(path.join(ROOT, relPath));
 }
 
-test('PWA manifests are valid JSON, reference existing icons, and use canonical URLs', () => {
+test('PWA manifests are valid JSON, reference existing icons, and use non-UTM pwa_launch URLs', () => {
   const expectations = [
     {
       file: 'manifest/vit.json',
-      startUrl: '/?utm_source=launch&utm_medium=pwa',
-      shortcutPrefix: '/?',
+      startUrl: '/?pwa_launch=homescreen',
+      shortcutGpa: '/?pwa_launch=shortcut_gpa',
+      shortcutQuick: '/quick-cgpa/?pwa_launch=shortcut_quick_cgpa',
       requireTrustCopy: true,
     },
     {
       file: 'manifest/anna.json',
-      startUrl: '/college/anna-university.html?utm_source=launch&utm_medium=pwa',
-      shortcutPrefix: '/college/anna-university.html?',
+      startUrl: '/college/anna-university.html?pwa_launch=homescreen',
+      shortcutGpa: '/college/anna-university.html?tab=sc&pwa_launch=shortcut_gpa',
+      shortcutQuick: '/college/anna-university.html?tab=gc&pwa_launch=shortcut_quick_cgpa',
       requireTrustCopy: true,
     },
     {
       file: 'manifest/ktu.json',
-      startUrl: '/college/ktu.html?utm_source=launch&utm_medium=pwa',
-      shortcutPrefix: '/college/ktu.html?',
+      startUrl: '/college/ktu.html?pwa_launch=homescreen',
+      shortcutGpa: '/college/ktu.html?tab=sc&pwa_launch=shortcut_gpa',
+      shortcutQuick: '/college/ktu.html?tab=gc&pwa_launch=shortcut_quick_cgpa',
       requireTrustCopy: true,
     },
     {
       file: 'manifest/srm.json',
-      startUrl: '/college/srm.html?utm_source=launch&utm_medium=pwa',
-      shortcutPrefix: '/college/srm.html?',
+      startUrl: '/college/srm.html?pwa_launch=homescreen',
+      shortcutGpa: '/college/srm.html?tab=sc&pwa_launch=shortcut_gpa',
+      shortcutQuick: '/college/srm.html?tab=gc&pwa_launch=shortcut_quick_cgpa',
       requireTrustCopy: true,
     },
   ];
 
   for (const spec of expectations) {
     const raw = readRepoFile(spec.file);
+    assert.doesNotMatch(raw, /utm_source|utm_medium/, `${spec.file} must not contain manifest UTMs`);
     const manifest = JSON.parse(raw);
 
     assert.equal(manifest.start_url, spec.startUrl, `${spec.file} start_url mismatch`);
@@ -60,16 +72,8 @@ test('PWA manifests are valid JSON, reference existing icons, and use canonical 
       assert.match(manifest.description, /9\+/);
     }
 
-    assert.equal(
-      manifest.shortcuts[0].url,
-      `${spec.shortcutPrefix}tab=sc&utm_source=homescreen`,
-      `${spec.file} GPA shortcut URL`
-    );
-    assert.equal(
-      manifest.shortcuts[1].url,
-      `${spec.shortcutPrefix}tab=gc&utm_source=homescreen`,
-      `${spec.file} Quick CGPA shortcut URL`
-    );
+    assert.equal(manifest.shortcuts[0].url, spec.shortcutGpa, `${spec.file} GPA shortcut URL`);
+    assert.equal(manifest.shortcuts[1].url, spec.shortcutQuick, `${spec.file} Quick CGPA shortcut URL`);
 
     for (const icon of manifest.icons) {
       const diskPath = icon.src.replace(/^\//, '');
@@ -90,19 +94,20 @@ test('PWA manifests are valid JSON, reference existing icons, and use canonical 
   }
 });
 
-test('serviceWorker.js uses cgpa-calculator-v28, precaches 25 existing assets including VIT multi-page routes, pico.min.css, ads-manager.js?v=26, analytics.js?v=26, app.js?v=26, and promos.js, and uses SWR + network-first', () => {
+test('serviceWorker.js uses cgpa-calculator-v29, precaches 25 existing assets including VIT multi-page routes, pico.min.css, ads-manager.js?v=27, analytics.js?v=27, app.js?v=27, and promos.js, and uses SWR + normalized network-first', () => {
   assert.equal(repoFileExists('src/css/vendor/pico.min.css'), true, 'Missing src/css/vendor/pico.min.css on disk');
   assert.equal(repoFileExists('src/js/ads-manager.js'), true, 'Missing src/js/ads-manager.js on disk');
   assert.equal(repoFileExists('src/js/promos.js'), true, 'Missing src/js/promos.js on disk');
   assert.equal(repoFileExists('src/images/icons/icon-96x96.png'), true, 'Missing src/images/icons/icon-96x96.png on disk');
 
   const swSource = readRepoFile('serviceWorker.js');
-  assert.match(swSource, /const CACHE_NAME = 'cgpa-calculator-v28'/);
+  assert.match(swSource, /const CACHE_NAME = 'cgpa-calculator-v29'/);
   assert.match(swSource, /caches\.delete/);
   assert.match(swSource, /event\.request\.method !== 'GET'/);
   assert.match(swSource, /requestUrl\.pathname\.startsWith\('\/src\/'\)/);
   assert.match(swSource, /requestUrl\.pathname\.startsWith\('\/manifest\/'\)/);
   assert.match(swSource, /ignoreSearch:\s*true/);
+  assert.match(swSource, /const normalizedKey = `\$\{requestUrl\.origin\}\$\{requestUrl\.pathname\}`/);
 
   const arrayMatch = swSource.match(/const PRECACHE_URLS = \[([\s\S]*?)\];/);
   assert.ok(arrayMatch, 'PRECACHE_URLS array must exist in serviceWorker.js');
@@ -111,9 +116,9 @@ test('serviceWorker.js uses cgpa-calculator-v28, precaches 25 existing assets in
   assert.equal(urls.length, 25);
   assert.equal(urls.includes('/src/css/vendor/pico.min.css'), true);
   assert.equal(urls.includes('/src/css/app.css?v=23'), true);
-  assert.equal(urls.includes('/src/js/app.js?v=26'), true);
-  assert.equal(urls.includes('/src/js/analytics.js?v=26'), true);
-  assert.equal(urls.includes('/src/js/ads-manager.js?v=26'), true);
+  assert.equal(urls.includes('/src/js/app.js?v=27'), true);
+  assert.equal(urls.includes('/src/js/analytics.js?v=27'), true);
+  assert.equal(urls.includes('/src/js/ads-manager.js?v=27'), true);
   assert.equal(urls.includes('/quick-cgpa/'), true);
   assert.equal(urls.includes('/expected-marks/'), true);
   assert.equal(urls.includes('/all-semester-cgpa/'), true);
@@ -238,6 +243,31 @@ test('serviceWorker.js routes static assets stale-while-revalidate and documents
   await Promise.all(waitUntilPromises);
   assert.equal(putCalls.includes('https://cgpa-calculator.rajchandra.me/src/css/app.css'), true);
 
+  // Network-first document caching normalizes volatile query strings to origin + pathname
+  let liveDocPromise;
+  onFetch({
+    request: {
+      method: 'GET',
+      url: 'https://cgpa-calculator.rajchandra.me/quick-cgpa/?gpa=9.25&c=22&utm_source=whatsapp',
+    },
+    waitUntil() {},
+    respondWith(p) {
+      liveDocPromise = p;
+    },
+  });
+  await liveDocPromise;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(
+    putCalls.includes('https://cgpa-calculator.rajchandra.me/quick-cgpa/'),
+    true,
+    'Document cache put must normalize away volatile query strings'
+  );
+  assert.equal(
+    putCalls.some((k) => k.includes('gpa=9.25')),
+    false,
+    'Volatile query string must not be cached as a separate CacheStorage key'
+  );
+
   // HTML document offline fallback uses ignoreSearch: true
   fetchBehavior = async () => {
     throw new Error('offline');
@@ -323,8 +353,25 @@ test('obsolete JS files are deleted and active JS/HTML files meet security and h
   }
 
   const appSource = readRepoFile('src/js/app.js');
-  assert.match(appSource, /trackEvent\('App Installed'/);
-  assert.match(appSource, /import\('\.\/ads-manager\.js\?v=26'\)/);
+  assert.match(appSource, /trackEvent\('pwa_installed'/);
+  assert.doesNotMatch(appSource, /trackEvent\('App Installed'/);
+  assert.match(appSource, /pwa_install_prompt_available/);
+  assert.match(appSource, /pwa_install_clicked/);
+  assert.match(appSource, /pwa_install_dismissed/);
+  assert.match(appSource, /pwa_shortcut_launch/);
+  assert.match(appSource, /offline_session/);
+  assert.match(appSource, /calculator_input_started/);
+  assert.match(appSource, /time_to_calc_ms/);
+  assert.match(appSource, /error_type/);
+  assert.match(appSource, /from_theme/);
+  assert.match(appSource, /outbound_link_clicked/);
+  assert.match(appSource, /sitemap_link_clicked/);
+  assert.match(appSource, /brand_link_clicked/);
+  assert.match(appSource, /giscus_loaded/);
+  assert.match(appSource, /giscus_viewed/);
+  assert.match(appSource, /trackPromotionViewed/);
+  assert.match(appSource, /trackPromotionSelected/);
+  assert.match(appSource, /import\('\.\/ads-manager\.js\?v=27'\)/);
   assert.match(appSource, /unlockActionAds/);
   assert.match(appSource, /calculateTargetCgpa/);
   assert.doesNotMatch(appSource, /convertCgpaPercentage|percentage-converter/);
@@ -416,7 +463,8 @@ test('analytics.js queues Mixpanel events from boot, defers remote script until 
   };
 
   const mockWindow = {
-    location: { hash: '', pathname: '/', search: '' },
+    location: { hostname: 'cgpa-calculator.rajchandra.me', hash: '', pathname: '/', search: '' },
+    navigator: { webdriver: false },
     document: mockDoc,
     gtag(...args) {
       gtagCalls.push(JSON.parse(JSON.stringify(args)));
@@ -438,6 +486,7 @@ test('analytics.js queues Mixpanel events from boot, defers remote script until 
     window: mockWindow,
     document: mockDoc,
     history: { replaceState() {} },
+    URLSearchParams,
     RegExp,
     Array,
     JSON,
@@ -572,7 +621,8 @@ test('analytics.js queues Mixpanel events from boot, defers remote script until 
     },
   };
   const noRicWin = {
-    location: { hash: '', pathname: '/', search: '' },
+    location: { hostname: 'cgpa-calculator.rajchandra.me', hash: '', pathname: '/', search: '' },
+    navigator: { webdriver: false },
     document: noRicDoc,
     addEventListener(type, fn) {
       if (type === 'load') noRicLoadListeners.push(fn);
@@ -583,6 +633,7 @@ test('analytics.js queues Mixpanel events from boot, defers remote script until 
     window: noRicWin,
     document: noRicDoc,
     history: { replaceState() {} },
+    URLSearchParams,
     RegExp,
     Array,
     JSON,
@@ -594,6 +645,285 @@ test('analytics.js queues Mixpanel events from boot, defers remote script until 
   assert.equal(noRicScripts[0].fetchPriority, 'low');
   noRicLoadListeners[0]();
   assert.equal(noRicScripts.length, 1);
+});
+
+test('analytics.js suppresses GA4 & Mixpanel on non-prod/webdriver, supports ?ga_debug=1, enforces 25-param cap, and exposes GA4 promotion + ecommerce hooks', () => {
+  const analyticsSource = readRepoFile('src/js/analytics.js');
+
+  function bootAnalytics({
+    hostname = 'cgpa-calculator.rajchandra.me',
+    search = '',
+    webdriver = false,
+    cookie = '',
+    redirecting = false,
+  } = {}) {
+    const scripts = [];
+    const loadListeners = [];
+    const gtagCalls = [];
+    const doc = {
+      title: 'CGPA Calculator',
+      readyState: 'interactive',
+      cookie,
+      createElement(tag) {
+        return { tagName: tag.toUpperCase() };
+      },
+      getElementsByTagName() {
+        return [];
+      },
+      head: {
+        appendChild(node) {
+          scripts.push(node);
+        },
+      },
+    };
+    const win = {
+      location: { hostname, hash: '', pathname: '/', search },
+      navigator: { webdriver },
+      __cgpaRedirecting: redirecting,
+      document: doc,
+      gtag(...args) {
+        gtagCalls.push(JSON.parse(JSON.stringify(args)));
+      },
+      addEventListener(type, fn) {
+        if (type === 'load') loadListeners.push(fn);
+      },
+      clearTimeout() {},
+    };
+    vm.runInNewContext(analyticsSource, {
+      window: win,
+      document: doc,
+      history: { replaceState() {} },
+      URLSearchParams,
+      RegExp,
+      Array,
+      JSON,
+      decodeURIComponent,
+    });
+    return { win, scripts, loadListeners, gtagCalls };
+  }
+
+  // Staging/localhost/workers.dev suppress BOTH GA4 & Mixpanel
+  for (const host of ['localhost', '127.0.0.1', 'cgpa-staging.rajchandra.me', 'preview.workers.dev']) {
+    const env = bootAnalytics({ hostname: host });
+    assert.equal(env.win['ga-disable-G-65WDQ61WWG'], true, `${host} must set ga-disable`);
+    assert.equal(env.win.mixpanel, undefined, `${host} must not initialize Mixpanel`);
+    assert.equal(env.loadListeners.length, 0, `${host} must not schedule Mixpanel load`);
+    env.win.track('computed_gpa', { gpa: 9.1 });
+    assert.equal(env.gtagCalls.length, 0);
+  }
+
+  // navigator.webdriver, ?agent_bypass, rc_analytics_optout=1 cookie, and __cgpaRedirecting suppress BOTH GA4 & Mixpanel (even with ?ga_debug=1)
+  const suppressedCases = [
+    { name: 'webdriver on prod', opts: { hostname: 'cgpa-calculator.rajchandra.me', webdriver: true } },
+    { name: 'agent_bypass on prod', opts: { hostname: 'cgpa-calculator.rajchandra.me', search: '?agent_bypass=auto' } },
+    { name: 'agent_bypass + ga_debug on staging', opts: { hostname: 'cgpa-staging.rajchandra.me', search: '?agent_bypass=1&ga_debug=1' } },
+    { name: 'rc_analytics_optout=1 cookie on prod', opts: { hostname: 'cgpa-calculator.rajchandra.me', cookie: 'foo=1; rc_analytics_optout=1; bar=2' } },
+    { name: 'rc_analytics_optout=1 + ga_debug on staging', opts: { hostname: 'cgpa-staging.rajchandra.me', search: '?ga_debug=1', cookie: 'rc_analytics_optout=1' } },
+    { name: 'redirecting flag on prod', opts: { hostname: 'cgpa-calculator.rajchandra.me', redirecting: true } },
+  ];
+  for (const sc of suppressedCases) {
+    const env = bootAnalytics(sc.opts);
+    assert.equal(env.win['ga-disable-G-65WDQ61WWG'], true, `${sc.name} must disable GA4`);
+    assert.equal(env.win.mixpanel, undefined, `${sc.name} must suppress Mixpanel`);
+    env.win.track('computed_gpa', { gpa: 9.5 });
+    assert.equal(env.gtagCalls.length, 0, `${sc.name} must not send GA4 events`);
+  }
+
+  // Staging with ?ga_debug=1 allows GA4 while keeping Mixpanel suppressed
+  const debugEnv = bootAnalytics({ hostname: 'cgpa-staging.rajchandra.me', search: '?ga_debug=1' });
+  assert.equal(debugEnv.win['ga-disable-G-65WDQ61WWG'], undefined);
+  assert.equal(debugEnv.win.mixpanel, undefined);
+  debugEnv.win.track('computed_gpa', { gpa: 8.8 });
+  assert.equal(debugEnv.gtagCalls.length, 1);
+
+  // Production: 25-param cap + beacon outbound/sitemap/brand events + promotion & ecommerce hooks
+  const prod = bootAnalytics({ hostname: 'cgpa-calculator.rajchandra.me' });
+  const bigProps = {};
+  for (let i = 1; i <= 30; i += 1) bigProps[`param_${i}`] = i;
+  prod.win.track('custom_test', bigProps);
+  assert.equal(Object.keys(prod.gtagCalls[0][2]).length, 25);
+
+  prod.win.track('outbound_link_clicked', { link_type: 'personal_site', placement: 'footer' });
+  assert.equal(prod.gtagCalls.at(-1)[2].transport_type, 'beacon');
+  prod.win.track('sitemap_link_clicked', { link_section: 'sitemap_table' });
+  assert.equal(prod.gtagCalls.at(-1)[2].transport_type, 'beacon');
+  prod.win.track('brand_link_clicked', { destination_path: '/' });
+  assert.equal(prod.gtagCalls.at(-1)[2].transport_type, 'beacon');
+
+  // Promotions (view_promotion & select_promotion with items + beacon)
+  assert.equal(
+    prod.win.trackPromotionViewed({
+      promotion_id: 'personal-day20',
+      promotion_name: 'Day20',
+      creative_name: 'Student Pick',
+      creative_slot: 'post_calc_wow',
+      affiliation: 'raj_chandra',
+      item_list_name: 'sc',
+      university: 'vit',
+      tab: 'sc',
+    }),
+    true
+  );
+  assert.equal(prod.gtagCalls.at(-1)[1], 'view_promotion');
+  assert.equal(prod.gtagCalls.at(-1)[2].items[0].item_id, 'personal-day20');
+
+  assert.equal(
+    prod.win.trackPromotionSelected({
+      promotion_id: 'personal-day20',
+      promotion_name: 'Day20',
+      creative_slot: 'post_calc_wow',
+      affiliation: 'raj_chandra',
+    }),
+    true
+  );
+  assert.equal(prod.gtagCalls.at(-1)[1], 'select_promotion');
+  assert.equal(prod.gtagCalls.at(-1)[2].transport_type, 'beacon');
+  assert.equal(prod.win.trackPromotionViewed({}), false);
+  assert.equal(prod.win.trackPromotionSelected({}), false);
+
+  // Ecommerce hooks (Contract #14)
+  assert.equal(prod.win.trackPaywallViewed({ feature: 'pdf_export', plan_tier: 'pro' }), true);
+  assert.equal(prod.gtagCalls.at(-1)[1], 'paywall_viewed');
+
+  assert.equal(
+    prod.win.trackPricingViewed({
+      currency: 'inr',
+      value: 199,
+      items: [{ item_id: 'pro_sem', item_name: 'Pro Semester', price: 199, quantity: 1 }],
+    }),
+    true
+  );
+  assert.equal(prod.gtagCalls.at(-1)[1], 'view_item');
+  assert.equal(prod.gtagCalls.at(-1)[2].currency, 'INR');
+
+  assert.equal(
+    prod.win.trackPricingViewed({
+      currency: 'USD',
+      items: [
+        { item_id: 'pro_monthly', item_name: 'Pro Monthly', price: 3, quantity: 1 },
+        { item_id: 'pro_yearly', item_name: 'Pro Yearly', price: 24, quantity: 1 },
+      ],
+    }),
+    true
+  );
+  assert.equal(prod.gtagCalls.at(-1)[1], 'view_item_list');
+  assert.equal(prod.win.trackPricingViewed({ items: [] }), false);
+
+  assert.equal(
+    prod.win.trackPlanSelected({
+      item: { item_id: 'pro_yearly', item_name: 'Pro Yearly', price: 24, quantity: 1 },
+      plan_tier: 'pro',
+      billing_interval: 'yearly',
+    }),
+    true
+  );
+  assert.equal(prod.gtagCalls.at(-1)[1], 'select_item');
+  assert.equal(prod.win.trackPlanSelected({}), false);
+
+  assert.equal(
+    prod.win.trackBeginCheckout({
+      currency: 'INR',
+      value: 199,
+      plan_tier: 'pro',
+      billing_interval: 'semester',
+      items: [{ item_id: 'pro_sem', item_name: 'Pro Semester', price: 199, quantity: 1 }],
+    }),
+    true
+  );
+  assert.equal(prod.gtagCalls.at(-1)[1], 'begin_checkout');
+  assert.equal(prod.win.trackBeginCheckout({ items: [] }), false);
+
+  assert.equal(
+    prod.win.trackPurchase({
+      transaction_id: 'txn_001',
+      value: 199,
+      currency: 'INR',
+      plan_tier: 'pro',
+      billing_interval: 'semester',
+      items: [{ item_id: 'pro_sem', item_name: 'Pro Semester', item_category: 'subscription', price: 199, quantity: 1 }],
+    }),
+    true
+  );
+  assert.equal(prod.gtagCalls.at(-1)[1], 'purchase');
+  assert.equal(prod.gtagCalls.at(-1)[2].transaction_id, 'txn_001');
+  assert.equal(prod.win.trackPurchase({ value: 199 }), false);
+  assert.equal(prod.win.trackPurchase({ transaction_id: 'txn_bad', value: -1 }), false);
+
+  assert.equal(prod.win.trackSubscriptionLifecycle('renewed', { value: 199, currency: 'INR', plan_tier: 'pro' }), true);
+  assert.equal(prod.gtagCalls.at(-1)[1], 'subscription_renewed');
+  assert.equal(prod.win.trackSubscriptionLifecycle('cancelled', { reason: 'graduated' }), true);
+  assert.equal(prod.gtagCalls.at(-1)[1], 'subscription_cancelled');
+  assert.equal(prod.win.trackSubscriptionLifecycle('refund', { transaction_id: 'txn_001', value: 199 }), true);
+  assert.equal(prod.gtagCalls.at(-1)[1], 'refund');
+  assert.equal(prod.win.trackSubscriptionLifecycle('unknown_action', {}), false);
+});
+
+test('resolvePageUniversity, detectDisplayMode, and classifyOutboundLink cover all routing, PWA, and outbound branches', () => {
+  assert.equal(resolvePageUniversity({ bodyUniversity: 'vit', pageType: 'sitemap' }), 'all');
+  assert.equal(
+    resolvePageUniversity({ bodyUniversity: 'vit', search: '?cgpa=8.5&credits=90&uni=anna', isTargetPage: true }),
+    'anna'
+  );
+  assert.equal(
+    resolvePageUniversity({ bodyUniversity: 'vit', search: '?uni=KTU', isTargetPage: true }),
+    'ktu'
+  );
+  assert.equal(
+    resolvePageUniversity({ bodyUniversity: 'vit', search: '?uni=srm', isTargetPage: true }),
+    'srm'
+  );
+  assert.equal(
+    resolvePageUniversity({ bodyUniversity: 'vit', search: '?uni=unknown', isTargetPage: true }),
+    'vit'
+  );
+  assert.equal(
+    resolvePageUniversity({ bodyUniversity: 'anna', search: '?uni=ktu', isTargetPage: false }),
+    'anna'
+  );
+  assert.equal(resolvePageUniversity(), 'vit');
+
+  const mkWin = (matchedQuery, standaloneIos = false) => ({
+    navigator: { standalone: standaloneIos },
+    matchMedia: (q) => ({ matches: q === matchedQuery }),
+  });
+  assert.equal(detectDisplayMode(mkWin(''), { referrer: 'android-app://com.cgpa' }), 'twa');
+  assert.equal(detectDisplayMode(mkWin('(display-mode: window-controls-overlay)'), { referrer: '' }), 'pwa_wco');
+  assert.equal(detectDisplayMode(mkWin('', true), { referrer: '' }), 'pwa_standalone');
+  assert.equal(detectDisplayMode(mkWin('(display-mode: standalone)'), { referrer: '' }), 'pwa_standalone');
+  assert.equal(detectDisplayMode(mkWin('(display-mode: fullscreen)'), { referrer: '' }), 'pwa_standalone');
+  assert.equal(detectDisplayMode(mkWin('(display-mode: minimal-ui)'), { referrer: '' }), 'pwa_minimal_ui');
+  assert.equal(detectDisplayMode(mkWin(''), { referrer: '' }), 'browser');
+  assert.equal(
+    detectDisplayMode({ matchMedia() { throw new Error('blocked'); } }, { referrer: '' }),
+    'browser'
+  );
+
+  assert.deepEqual(classifyOutboundLink('https://rajchandra.me?utm_source=cgpa-calculator'), {
+    linkType: 'personal_site',
+    destinationDomain: 'rajchandra.me',
+  });
+  assert.deepEqual(classifyOutboundLink('https://day20.rajchandra.me/students/'), {
+    linkType: 'rajchandra_app',
+    destinationDomain: 'day20.rajchandra.me',
+  });
+  assert.deepEqual(classifyOutboundLink('https://www.linkedin.com/in/rajchandra3/'), {
+    linkType: 'linkedin',
+    destinationDomain: 'www.linkedin.com',
+  });
+  assert.deepEqual(classifyOutboundLink('https://github.com/rajchandra3/cgpa-calculator'), {
+    linkType: 'github',
+    destinationDomain: 'github.com',
+  });
+  assert.deepEqual(classifyOutboundLink('https://x.com/raj_chandra3'), {
+    linkType: 'twitter',
+    destinationDomain: 'x.com',
+  });
+  assert.deepEqual(classifyOutboundLink('https://example.org/docs'), {
+    linkType: 'external',
+    destinationDomain: 'example.org',
+  });
+  assert.deepEqual(classifyOutboundLink('not-a-url'), { linkType: 'external', destinationDomain: '' });
+  assert.deepEqual(classifyOutboundLink(''), { linkType: 'external', destinationDomain: '' });
 });
 
 test('resolveTabId handles legacy ?tab=qcc/ascc/emc and university-specific tabs', () => {
@@ -777,13 +1107,32 @@ test('all 8 calculator pages (5 VIT routes + 3 college pages) match DOM contract
     assert.match(html, /Space\+Grotesk/);
     assert.match(html, /\/src\/css\/vendor\/pico\.min\.css/);
     assert.match(html, /\/src\/css\/app\.css\?v=23/);
-    assert.match(html, /<link rel="modulepreload" href="\/src\/js\/app\.js\?v=26">/);
+    assert.match(html, /<link rel="modulepreload" href="\/src\/js\/app\.js\?v=27">/);
     assert.match(html, /<link rel="modulepreload" href="\/src\/js\/promos\.js">/);
-    assert.match(html, /<script src="\/src\/js\/analytics\.js\?v=26" defer fetchpriority="low"><\/script>/);
-    assert.match(html, /<script type="module" src="\/src\/js\/app\.js\?v=26" fetchpriority="high"><\/script>/);
+    assert.match(html, /<script src="\/src\/js\/analytics\.js\?v=27" defer fetchpriority="low"><\/script>/);
+    assert.match(html, /<script type="module" src="\/src\/js\/app\.js\?v=27" fetchpriority="high"><\/script>/);
     assert.match(html, /ga-disable-G-65WDQ61WWG/);
-    assert.match(html, /content_group:\s*'/);
+    assert.match(html, /navigator\.webdriver === true/);
+    assert.match(html, /agent_bypass/);
+    assert.match(html, /rc_analytics_optout=1/);
+    assert.match(html, /__cgpaRedirecting/);
+    assert.match(html, /pwa_launch/);
+    assert.match(html, /app_surface:\s*'app'/);
+    assert.match(html, /display_mode:\s*dm/);
+    assert.match(html, /is_pwa:\s*isPwa/);
+    assert.match(html, /launch_source:\s*ls/);
+    assert.match(html, /content_group:\s*cg/);
     assert.match(html, /gtag\('set',\s*'user_properties'/);
+    assert.doesNotMatch(
+      html,
+      /<script async fetchpriority="low" src="https:\/\/www\.googletagmanager\.com\/gtag\/js/,
+      `${page.file} must dynamically inject gtag.js only when not suppressed`
+    );
+    assert.match(
+      html,
+      /href="https:\/\/rajchandra\.me\?utm_source=cgpa-calculator&amp;utm_medium=footer" target="_blank" rel="noopener"/,
+      `${page.file} footer rajchandra.me link must preserve referrer with rel="noopener" and footer UTMs`
+    );
 
     // Header uses original logo image + college H1 title; no cross-college uni-nav or page-hero
     assert.match(html, /<img class="brand-logo" src="\/src\/images\/icons\/icon-96x96\.png"/);
@@ -937,10 +1286,18 @@ test('VIT /legacy/ Classic UI snapshot exists, uses manual AdSense slots (no Aut
   }
 
   const sitemapHtml = readRepoFile('sitemap.html');
+  assert.match(sitemapHtml, /<body data-page="sitemap" data-university="all">/);
   assert.match(sitemapHtml, /ga-disable-G-65WDQ61WWG/);
-  assert.match(sitemapHtml, /content_group:\s*'sitemap'/);
-  assert.match(sitemapHtml, /\/src\/js\/analytics\.js\?v=26/);
-  assert.match(sitemapHtml, /\/src\/js\/app\.js\?v=26/);
+  assert.match(sitemapHtml, /var cg = 'sitemap'/);
+  assert.match(sitemapHtml, /navigator\.webdriver === true/);
+  assert.match(sitemapHtml, /agent_bypass/);
+  assert.match(sitemapHtml, /rc_analytics_optout=1/);
+  assert.match(sitemapHtml, /\/src\/js\/analytics\.js\?v=27/);
+  assert.match(sitemapHtml, /\/src\/js\/app\.js\?v=27/);
+  assert.match(
+    sitemapHtml,
+    /href="https:\/\/rajchandra\.me\?utm_source=cgpa-calculator&amp;utm_medium=footer" target="_blank" rel="noopener"/
+  );
 
   const legacyHtml = readRepoFile('legacy/index.html');
   assert.match(legacyHtml, /<meta name="robots" content="noindex, follow">/);
@@ -948,11 +1305,19 @@ test('VIT /legacy/ Classic UI snapshot exists, uses manual AdSense slots (no Aut
   assert.match(legacyHtml, /<meta name="google-adsense-account" content="ca-pub-8598751574376549">/);
   assert.match(legacyHtml, /G-65WDQ61WWG/);
   assert.match(legacyHtml, /ga-disable-G-65WDQ61WWG/);
-  assert.match(legacyHtml, /content_group:\s*'vit_legacy'/);
+  assert.match(legacyHtml, /var cg = 'vit_legacy'/);
+  assert.match(legacyHtml, /app_surface:\s*'legacy'/);
+  assert.match(legacyHtml, /navigator\.webdriver === true/);
+  assert.match(legacyHtml, /agent_bypass/);
+  assert.match(legacyHtml, /rc_analytics_optout=1/);
   assert.match(legacyHtml, /gtag\('set',\s*'user_properties'/);
   assert.doesNotMatch(legacyHtml, /G-8SGELQM6QV/);
-  assert.match(legacyHtml, /\/src\/js\/analytics\.js\?v=26/);
-  assert.match(legacyHtml, /\/legacy\/js\/legacy\.js\?v=23/);
+  assert.match(legacyHtml, /\/src\/js\/analytics\.js\?v=27/);
+  assert.match(legacyHtml, /\/legacy\/js\/legacy\.js\?v=24/);
+  assert.match(
+    legacyHtml,
+    /href="https:\/\/rajchandra\.me\?utm_source=cgpa-calculator&amp;utm_medium=footer" target="_blank" rel="noopener"/
+  );
   assert.match(legacyHtml, /id="switch-to-v2-btn"/);
   assert.match(legacyHtml, /id="banner-switch-v2"/);
   assert.match(legacyHtml, /\[data-bs-theme="dark"\] \.legacy-v2-banner/);
@@ -995,8 +1360,187 @@ test('VIT /legacy/ Classic UI snapshot exists, uses manual AdSense slots (no Aut
   assert.match(legacyJs, /ad_slot_viewable/);
   assert.match(legacyJs, /viewport_bucket/);
   assert.match(legacyJs, /no_fill/);
+  assert.match(legacyJs, /script_blocked/);
   assert.match(legacyJs, /ui_version_switched/);
   assert.match(legacyJs, /calculation_completed/);
+  assert.match(legacyJs, /session_calc_index/);
+  assert.match(legacyJs, /entry_source/);
+  assert.match(legacyJs, /session_milestone/);
+  assert.match(legacyJs, /form_validation_error/);
+  assert.match(legacyJs, /calculator_input_started/);
+  assert.match(legacyJs, /time_to_calc_ms/);
+  assert.match(legacyJs, /Theory Only \(100%\)/);
+  assert.match(legacyJs, /ga-disable-G-65WDQ61WWG/);
+  assert.match(legacyJs, /display_mode/);
+});
+
+test('inline <head> GA4 bootstrap sets PWA surface params before gtag config, strips pwa_launch, honors ?uni= on /target-cgpa/, suppresses webdriver/non-prod, and preserves UTMs on legacy redirect', () => {
+  function extractHeadScripts(filePath) {
+    const html = readRepoFile(filePath);
+    const head = html.match(/<head>([\s\S]*?)<\/head>/)[1];
+    return Array.from(head.matchAll(/<script>([\s\S]*?)<\/script>/g), (m) => m[1]);
+  }
+
+  function runInlineScript(code, {
+    hostname = 'cgpa-calculator.rajchandra.me',
+    pathname = '/',
+    search = '',
+    hash = '',
+    referrer = '',
+    cookie = '',
+    webdriver = false,
+    standalone = false,
+    matchedMedia = '',
+    localStorageData = {},
+    sessionStorageData = {},
+  } = {}) {
+    const headAppended = [];
+    const replacedUrls = [];
+    const replacedHistory = [];
+    const locStore = new Map(Object.entries(localStorageData));
+    const sessStore = new Map(Object.entries(sessionStorageData));
+    const win = {
+      location: {
+        hostname,
+        pathname,
+        search,
+        hash,
+        replace(url) {
+          replacedUrls.push(url);
+        },
+      },
+      navigator: { webdriver, standalone },
+      matchMedia: (q) => ({ matches: q === matchedMedia }),
+      localStorage: {
+        getItem: (k) => (locStore.has(k) ? locStore.get(k) : null),
+        setItem: (k, v) => locStore.set(k, String(v)),
+      },
+      sessionStorage: {
+        getItem: (k) => (sessStore.has(k) ? sessStore.get(k) : null),
+        setItem: (k, v) => sessStore.set(k, String(v)),
+      },
+      history: {
+        replaceState(_state, _title, url) {
+          replacedHistory.push(url);
+        },
+      },
+      document: {
+        referrer,
+        cookie,
+        head: { appendChild: (n) => headAppended.push(n) },
+        createElement: (tag) => ({ tagName: tag.toUpperCase() }),
+        querySelector: () => ({ content: '' }),
+        documentElement: { dataset: {} },
+      },
+      URLSearchParams,
+      Date,
+    };
+    win.window = win;
+    const scripts = Array.isArray(code) ? code : [code];
+    for (const s of scripts) {
+      vm.runInNewContext(s, win);
+    }
+    return { win, headAppended, replacedUrls, replacedHistory, sessStore };
+  }
+
+  // 1. index.html PWA standalone launch: sets display_mode/is_pwa/launch_source BEFORE gtag('config'), strips pwa_launch
+  const indexScripts = extractHeadScripts('index.html');
+  const indexGaScript = indexScripts.find((s) => s.includes('G-65WDQ61WWG'));
+  const pwaRun = runInlineScript(indexGaScript, {
+    search: '?pwa_launch=homescreen&utm_source=organic',
+    matchedMedia: '(display-mode: standalone)',
+  });
+  assert.equal(pwaRun.headAppended.length, 1);
+  assert.equal(pwaRun.headAppended[0].src, 'https://www.googletagmanager.com/gtag/js?id=G-65WDQ61WWG');
+  assert.deepEqual(pwaRun.replacedHistory, ['/?utm_source=organic']);
+  assert.equal(pwaRun.sessStore.get('cgpa_launch_source'), 'homescreen');
+  const dl = pwaRun.win.dataLayer.map((args) => Array.from(args));
+  const setIdx = dl.findIndex((entry) => entry[0] === 'set' && entry[1] && typeof entry[1] === 'object');
+  const cfgIdx = dl.findIndex((entry) => entry[0] === 'config' && entry[1] === 'G-65WDQ61WWG');
+  assert.ok(setIdx !== -1 && cfgIdx !== -1 && setIdx < cfgIdx, 'gtag(set) must run strictly before gtag(config)');
+  assert.equal(dl[setIdx][1].display_mode, 'pwa_standalone');
+  assert.equal(dl[setIdx][1].is_pwa, true);
+  assert.equal(dl[setIdx][1].launch_source, 'homescreen');
+  assert.equal(dl[setIdx][1].app_surface, 'app');
+
+  // 2. index.html suppresses gtag.js injection on webdriver, localhost, ?agent_bypass, and rc_analytics_optout=1 (even with ?ga_debug=1)
+  const botRun = runInlineScript(indexGaScript, { webdriver: true });
+  assert.equal(botRun.win['ga-disable-G-65WDQ61WWG'], true);
+  assert.equal(botRun.headAppended.length, 0);
+  assert.equal(botRun.win.dataLayer.length, 0);
+
+  const localRun = runInlineScript(indexGaScript, { hostname: 'localhost' });
+  assert.equal(localRun.win['ga-disable-G-65WDQ61WWG'], true);
+  assert.equal(localRun.headAppended.length, 0);
+
+  const bypassRun = runInlineScript(indexGaScript, {
+    hostname: 'cgpa-staging.rajchandra.me',
+    search: '?agent_bypass=auto&ga_debug=1',
+  });
+  assert.equal(bypassRun.win['ga-disable-G-65WDQ61WWG'], true);
+  assert.equal(bypassRun.headAppended.length, 0);
+  assert.equal(bypassRun.win.dataLayer.length, 0);
+
+  const optOutRun = runInlineScript(indexGaScript, {
+    hostname: 'cgpa-calculator.rajchandra.me',
+    cookie: 'rc_analytics_optout=1',
+  });
+  assert.equal(optOutRun.win['ga-disable-G-65WDQ61WWG'], true);
+  assert.equal(optOutRun.headAppended.length, 0);
+  assert.equal(optOutRun.win.dataLayer.length, 0);
+
+  // 3. target-cgpa/index.html honors ?uni=anna before gtag('config')
+  const targetGaScript = extractHeadScripts('target-cgpa/index.html').find((s) => s.includes('G-65WDQ61WWG'));
+  const targetRun = runInlineScript(targetGaScript, {
+    pathname: '/target-cgpa/',
+    search: '?cgpa=8.60&credits=90&uni=anna',
+  });
+  const targetDl = targetRun.win.dataLayer.map((args) => Array.from(args));
+  const targetSet = targetDl.find((entry) => entry[0] === 'set' && entry[1] && typeof entry[1] === 'object');
+  assert.equal(targetSet[1].university, 'anna');
+  assert.equal(targetSet[1].content_group, 'college_anna_target_cgpa');
+
+  // 4. Legacy & ?tab= redirects preserve UTMs/gclid AND short-circuit subsequent GA4 script (zero phantom page_view / zero replaceState)
+  const indexRedirectScript = indexScripts.find((s) => s.includes('cgpa_ui_version'));
+  const redirRun = runInlineScript([indexRedirectScript, indexGaScript], {
+    search: '?tab=gc&utm_source=whatsapp&gclid=g123&fbclid=f456&pwa_launch=homescreen',
+    localStorageData: { cgpa_ui_version: 'legacy' },
+  });
+  assert.deepEqual(redirRun.replacedUrls, [
+    '/legacy/?tab=gc&utm_source=whatsapp&gclid=g123&fbclid=f456&pwa_launch=homescreen',
+  ]);
+  assert.equal(redirRun.win.__cgpaRedirecting, true);
+  assert.equal(redirRun.win['ga-disable-G-65WDQ61WWG'], true);
+  assert.equal(redirRun.headAppended.length, 0, 'Redirecting page must not inject gtag.js');
+  assert.equal(redirRun.win.dataLayer.length, 0, 'Redirecting page must not fire phantom v2 page_view');
+  assert.equal(redirRun.replacedHistory.length, 0, 'Redirecting page must not run premature replaceState');
+
+  const tabRedirRun = runInlineScript([indexRedirectScript, indexGaScript], {
+    search: '?tab=gc&pwa_launch=shortcut_quick_cgpa&utm_source=ig',
+  });
+  assert.deepEqual(tabRedirRun.replacedUrls, [
+    '/quick-cgpa/?pwa_launch=shortcut_quick_cgpa&utm_source=ig',
+  ]);
+  assert.equal(tabRedirRun.win.__cgpaRedirecting, true);
+  assert.equal(tabRedirRun.headAppended.length, 0);
+  assert.equal(tabRedirRun.win.dataLayer.length, 0);
+  assert.equal(tabRedirRun.replacedHistory.length, 0);
+
+  const quickScripts = extractHeadScripts('quick-cgpa/index.html');
+  const quickRedirectScript = quickScripts.find((s) => s.includes('cgpa_ui_version'));
+  const quickGaScript = quickScripts.find((s) => s.includes('G-65WDQ61WWG'));
+  const quickRedirRun = runInlineScript([quickRedirectScript, quickGaScript], {
+    pathname: '/quick-cgpa/',
+    search: '?gpa=9.2&c=22&utm_source=ig&gclid=xyz&pwa_launch=shortcut_quick_cgpa',
+    localStorageData: { cgpa_ui_version: 'legacy' },
+  });
+  assert.deepEqual(quickRedirRun.replacedUrls, [
+    '/legacy/?gpa=9.2&c=22&utm_source=ig&gclid=xyz&pwa_launch=shortcut_quick_cgpa&tab=gc',
+  ]);
+  assert.equal(quickRedirRun.win.__cgpaRedirecting, true);
+  assert.equal(quickRedirRun.headAppended.length, 0);
+  assert.equal(quickRedirRun.win.dataLayer.length, 0);
+  assert.equal(quickRedirRun.replacedHistory.length, 0);
 });
 
 test('src/css/app.css keeps .row-list single-column at all viewports and cleans up obsolete rules', () => {

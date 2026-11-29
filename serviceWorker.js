@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cgpa-calculator-v28';
+const CACHE_NAME = 'cgpa-calculator-v29';
 
 const PRECACHE_URLS = [
   '/',
@@ -12,11 +12,11 @@ const PRECACHE_URLS = [
   '/college/srm.html',
   '/src/css/vendor/pico.min.css',
   '/src/css/app.css?v=23',
-  '/src/js/app.js?v=26',
+  '/src/js/app.js?v=27',
   '/src/js/math.js',
   '/src/js/universities.js',
-  '/src/js/analytics.js?v=26',
-  '/src/js/ads-manager.js?v=26',
+  '/src/js/analytics.js?v=27',
+  '/src/js/ads-manager.js?v=27',
   '/src/js/promos.js',
   '/manifest/vit.json',
   '/manifest/anna.json',
@@ -90,7 +90,8 @@ self.addEventListener('fetch', (event) => {
       .then((networkResponse) => {
         if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
           const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseToCache));
+          const normalizedKey = `${requestUrl.origin}${requestUrl.pathname}`;
+          caches.open(CACHE_NAME).then((cache) => cache.put(normalizedKey, responseToCache));
         }
         return networkResponse;
       })

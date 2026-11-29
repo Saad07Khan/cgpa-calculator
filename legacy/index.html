@@ -24,17 +24,67 @@
     <meta name="google-adsense-account" content="ca-pub-8598751574376549">
 
     <!-- Google Analytics 4 -->
-    <script async fetchpriority="low" src="https://www.googletagmanager.com/gtag/js?id=G-65WDQ61WWG"></script>
     <script>
         window.dataLayer = window.dataLayer || [];
         function gtag(){dataLayer.push(arguments);}
         (function(){
+            if (window.__cgpaRedirecting) { window['ga-disable-G-65WDQ61WWG'] = true; window.__cgpaAnalyticsCtx = { suppressed: true }; return; }
             var isProd = location.hostname === 'cgpa-calculator.rajchandra.me';
-            var debug = !isProd && new URLSearchParams(location.search).get('ga_debug') === '1';
-            if (!isProd && !debug) { window['ga-disable-G-65WDQ61WWG'] = true; return; }
+            var isWebdriver = navigator.webdriver === true;
+            var qs = new URLSearchParams(location.search);
+            var isAgentOptOut = qs.has('agent_bypass') || /(?:^|;\s*)rc_analytics_optout=1(?:;|$)/.test(document.cookie || '');
+            var debug = !isProd && !isWebdriver && !isAgentOptOut && qs.get('ga_debug') === '1';
+            var dm = 'browser';
+            try {
+                if ((document.referrer || '').indexOf('android-app://') === 0) dm = 'twa';
+                else if (window.matchMedia && window.matchMedia('(display-mode: window-controls-overlay)').matches) dm = 'pwa_wco';
+                else if (navigator.standalone === true || (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches))) dm = 'pwa_standalone';
+                else if (window.matchMedia && window.matchMedia('(display-mode: minimal-ui)').matches) dm = 'pwa_minimal_ui';
+            } catch(e) {}
+            var isPwa = dm !== 'browser';
+            var rawLaunch = qs.get('pwa_launch') || '';
+            var ls = 'web';
+            var slug = '';
+            if (rawLaunch) {
+                if (rawLaunch.indexOf('shortcut') === 0) {
+                    ls = 'shortcut';
+                    slug = rawLaunch.indexOf('shortcut_') === 0 ? rawLaunch.slice(9) : '';
+                } else if (rawLaunch === 'homescreen') {
+                    ls = 'homescreen';
+                }
+                try {
+                    sessionStorage.setItem('cgpa_launch_source', ls);
+                    if (slug) sessionStorage.setItem('cgpa_launch_shortcut', slug);
+                } catch(e) {}
+                try {
+                    qs.delete('pwa_launch');
+                    var rest = qs.toString();
+                    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+                } catch(e) {}
+            } else {
+                try {
+                    var cachedLs = sessionStorage.getItem('cgpa_launch_source');
+                    if (cachedLs === 'homescreen' || cachedLs === 'shortcut') ls = cachedLs;
+                    else if (isPwa) ls = 'homescreen';
+                    slug = sessionStorage.getItem('cgpa_launch_shortcut') || '';
+                } catch(e) {
+                    if (isPwa) ls = 'homescreen';
+                }
+            }
+            var uni = 'vit';
+            var cg = 'vit_legacy';
+            var suppressed = isWebdriver || isAgentOptOut || (!isProd && !debug);
+            window.__cgpaAnalyticsCtx = { app_surface: 'legacy', display_mode: dm, is_pwa: isPwa, launch_source: ls, shortcut_slug: slug, university: uni, ui_version: 'legacy', content_group: cg, app_version: 'v29', suppressed: suppressed };
+            if (suppressed) { window['ga-disable-G-65WDQ61WWG'] = true; return; }
+            var s = document.createElement('script');
+            s.async = true;
+            s.fetchPriority = 'low';
+            s.src = 'https://www.googletagmanager.com/gtag/js?id=G-65WDQ61WWG';
+            document.head.appendChild(s);
             gtag('js', new Date());
-            gtag('set', 'user_properties', { university: 'vit', ui_version: 'legacy' });
-            var cfg = { content_group: 'vit_legacy' };
+            gtag('set', { app_surface: 'legacy', display_mode: dm, is_pwa: isPwa, launch_source: ls, university: uni, ui_version: 'legacy', content_group: cg, app_version: 'v29' });
+            gtag('set', 'user_properties', { university: uni, ui_version: 'legacy', display_mode: dm, launch_mode: dm, is_pwa: isPwa, app_surface: 'legacy' });
+            var cfg = { content_group: cg };
             if (debug) { cfg.debug_mode = true; cfg.traffic_type = 'internal'; }
             gtag('config', 'G-65WDQ61WWG', cfg);
         })();
@@ -116,7 +166,7 @@
 
     <!-- jQuery (used by classic v1 UI) -->
     <script src="https://code.jquery.com/jquery-3.6.0.min.js" integrity="sha256-/xUj+3OJU5yExlq6GSYGSHk7tPXikynS7ogEvDej/m4=" crossorigin="anonymous"></script>
-    <script src="/src/js/analytics.js?v=26" defer fetchpriority="low"></script>
+    <script src="/src/js/analytics.js?v=27" defer fetchpriority="low"></script>
 </head>
 <body data-university="vit" data-ui-version="legacy">
     <!-- Classic Navigation Bar -->
@@ -699,7 +749,7 @@
     <!-- Classic Footer -->
     <div class="col-lg-12 common-footer-container bg-dark">
         <footer class="p-4 text-center">
-            &copy; 2017&ndash;<span id="thisYear"></span> <a href="https://rajchandra.me">Raj Chandra</a>. All Rights Reserved.<br>
+            &copy; 2017&ndash;<span id="thisYear"></span> <a href="https://rajchandra.me?utm_source=cgpa-calculator&amp;utm_medium=footer" target="_blank" rel="noopener">Raj Chandra</a>. All Rights Reserved.<br>
             <a href="https://www.linkedin.com/in/rajchandra3/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn"><i class="fa-brands fa-linkedin" aria-hidden="true" style="font-size: 23px; color: white;"></i></a> &nbsp;
             <a href="https://github.com/rajchandra3/cgpa-calculator" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><i class="fa-brands fa-github" aria-hidden="true" style="font-size: 23px; color: white;"></i></a>
         </footer>
@@ -707,6 +757,6 @@
 
     <!-- Bootstrap JS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
-    <script src="/legacy/js/legacy.js?v=23" defer></script>
+    <script src="/legacy/js/legacy.js?v=24" defer></script>
 </body>
 </html>
