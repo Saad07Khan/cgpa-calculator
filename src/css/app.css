@@ -1167,7 +1167,7 @@ button.btn.btn-remove:active:not(:disabled, [aria-disabled="true"]) {
 }
 
 .comments-desc {
-  margin: 0 0 0.75rem;
+  margin: 0 0 1.25rem;
   font-size: var(--text-sm);
   color: var(--text-muted);
   line-height: 1.45;
@@ -1180,6 +1180,10 @@ iframe.giscus-frame {
   max-width: 100%;
   min-width: 0;
   display: block;
+}
+
+.giscus-host {
+  min-block-size: 349px;
 }
 
 .comments-footnote {
