@@ -1,3 +1,5 @@
+import { collapseSlotWithoutShift } from './ad-slot-collapse.js';
+
 export const AD_CLIENT = 'ca-pub-8598751574376549';
 export const PRODUCTION_HOST = 'cgpa-calculator.rajchandra.me';
 export const ADSENSE_SCRIPT_SRC =
@@ -241,8 +243,7 @@ function observeAdStatus(insEl, slotEl, meta, win) {
       startViewabilityOnce();
       observer.disconnect();
     } else if (status === 'unfilled') {
-      slotEl.classList.remove('is-loading');
-      slotEl.classList.add('is-unfilled');
+      collapseSlotWithoutShift(slotEl, win);
       trackAdEvent(win, 'ad_slot_unfilled', { ...meta, reason: 'no_fill' });
       observer.disconnect();
     }
@@ -319,9 +320,7 @@ function renderPreviewSlot(slotEl, doc, slotId, viewportWidth) {
 }
 
 function markSlotBlocked(slotEl, meta, win) {
-  slotEl.classList.remove('is-loading');
-  slotEl.classList.add('is-unfilled');
-  slotEl.hidden = true;
+  collapseSlotWithoutShift(slotEl, win);
   trackAdEvent(win, 'ad_slot_unfilled', {
     ...meta,
     reason: 'script_blocked',
