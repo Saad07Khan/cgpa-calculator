@@ -1172,7 +1172,7 @@ test('all 8 calculator pages (5 VIT routes + 3 college pages) match DOM contract
     assert.doesNotMatch(html, /ad-slot-left-rail/);
     assert.match(
       html,
-      /<section id="announcement-banner" class="announcement-banner ad-slot ad-slot--announcement"[^>]*data-ad-managed="true"[^>]*data-ad-location="announcement-banner"[^>]*data-ad-slot="4654433674"[^>]*data-ad-min-width="1280"[^>]*data-ad-load="eager"[^>]*hidden>/
+      /<section id="announcement-banner" class="announcement-banner ad-slot ad-slot--announcement"[^>]*data-ad-managed="true"[^>]*data-ad-location="announcement-banner"[^>]*data-ad-slot="4654433674"[^>]*data-ad-min-width="1280"[^>]*data-ad-load="eager">/
     );
     assert.match(
       html,
@@ -1193,11 +1193,11 @@ test('all 8 calculator pages (5 VIT routes + 3 college pages) match DOM contract
     assert.equal(adSlotMatches.length, 5, `${page.file} must have strictly 5 .ad-slot containers (announcement, left primary, left secondary, post-calc, footer)`);
     assert.match(
       html,
-      /<section id="ad-slot-optin" class="ad-slot ad-slot--optin ad-slot--sidebar ad-slot--desktop-only"[^>]*data-ad-managed="true"[^>]*data-ad-location="left-rail-primary"[^>]*data-ad-slot-desktop="7637288848"[^>]*data-ad-format-desktop="vertical"[^>]*data-ad-load="eager"[^>]*hidden>/
+      /<section id="ad-slot-optin" class="ad-slot ad-slot--optin ad-slot--sidebar ad-slot--desktop-only"[^>]*data-ad-managed="true"[^>]*data-ad-location="left-rail-primary"[^>]*data-ad-slot-desktop="7637288848"[^>]*data-ad-format-desktop="vertical"[^>]*data-ad-load="eager">/
     );
     assert.match(
       html,
-      /<section id="ad-slot-left-secondary" class="ad-slot ad-slot--sidebar ad-slot--desktop-only"[^>]*data-ad-managed="true"[^>]*data-ad-location="left-rail-secondary"[^>]*data-ad-slot-desktop="7637288848"[^>]*data-ad-format-desktop="rectangle"[^>]*data-ad-load="lazy"[^>]*hidden>/
+      /<section id="ad-slot-left-secondary" class="ad-slot ad-slot--sidebar ad-slot--desktop-only"[^>]*data-ad-managed="true"[^>]*data-ad-location="left-rail-secondary"[^>]*data-ad-slot-desktop="7637288848"[^>]*data-ad-format-desktop="rectangle"[^>]*data-ad-load="lazy">/
     );
     assert.match(
       html,
