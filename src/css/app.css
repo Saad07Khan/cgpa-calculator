@@ -1815,6 +1815,10 @@ details.faq-item > p {
     min-block-size: 250px;
   }
 
+  .ad-slot--optin .ad-frame {
+    min-block-size: 600px;
+  }
+
   .ad-slot--post-calc .ad-frame,
   .ad-slot--footer .ad-frame {
     min-block-size: 90px;
