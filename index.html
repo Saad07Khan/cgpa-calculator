@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <script>try{var s=localStorage.getItem('color-scheme')||localStorage.getItem('ui_theme')||localStorage.getItem('theme');if(s==='light'||s==='dark'){document.querySelector('meta[name="color-scheme"]').content=s;document.documentElement.dataset.theme=s;}}catch(e){}</script>
+  <script>try{var u=Number(localStorage.getItem('cgpa_ad_hide_until'));if(u>Date.now()||sessionStorage.getItem('cgpa_ads_blocked')==='1'){document.documentElement.dataset.ads='off';}}catch(e){}</script>
   <script>try{var p=new URLSearchParams(location.search);if(p.get('ui')==='v2'){localStorage.setItem('cgpa_ui_version','v2');}else if(localStorage.getItem('cgpa_ui_version')==='legacy'){var lqs=p.toString();window.__cgpaRedirecting=true;location.replace('/legacy/'+(lqs?'?'+lqs:''));}else{var rt=(p.get('tab')||'').toLowerCase();var map={gc:'/quick-cgpa/',qcc:'/quick-cgpa/',ec:'/expected-marks/',emc:'/expected-marks/',fc:'/all-semester-cgpa/',ascc:'/all-semester-cgpa/',target:'/target-cgpa/'};if(map[rt]){p.delete('tab');var qs=p.toString();window.__cgpaRedirecting=true;location.replace(map[rt]+(qs?'?'+qs:''));}}}catch(e){}</script>
 
   <title>VIT CGPA Calculator | GPA, Quick CGPA &amp; Expected Marks</title>

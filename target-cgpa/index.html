@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <script>try{var s=localStorage.getItem('color-scheme')||localStorage.getItem('ui_theme')||localStorage.getItem('theme');if(s==='light'||s==='dark'){document.querySelector('meta[name="color-scheme"]').content=s;document.documentElement.dataset.theme=s;}}catch(e){}</script>
+  <script>try{var u=Number(localStorage.getItem('cgpa_ad_hide_until'));if(u>Date.now()||sessionStorage.getItem('cgpa_ads_blocked')==='1'){document.documentElement.dataset.ads='off';}}catch(e){}</script>
 
   <title>Target CGPA Planner — Required Semester GPA Calculator | CGPA Calculator</title>
   <meta name="description" content="Find out the exact average GPA you need in your remaining semesters to reach a target CGPA (such as 8.5 or 9.0 pointer) at VIT, Anna University, KTU, or SRMIST.">

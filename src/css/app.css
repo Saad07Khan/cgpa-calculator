@@ -1383,6 +1383,10 @@ iframe.giscus-frame {
   border: 0 !important;
 }
 
+:root[data-ads="off"] .ad-slot[data-ad-managed="true"] {
+  display: none !important;
+}
+
 /* Wow-Moment Personal / Affiliate Promo */
 .personal-promo {
   margin-block-start: 1rem;

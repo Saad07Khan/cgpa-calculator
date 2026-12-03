@@ -8,6 +8,7 @@ export const GPT_SCRIPT_SRC = 'https://securepubads.g.doubleclick.net/tag/js/gpt
 export const AD_PREF_STORAGE_KEY = 'cgpa_ad_optin';
 export const AD_HIDE_UNTIL_STORAGE_KEY = 'cgpa_ad_hide_until';
 export const AD_FREE_TTL_MS = 24 * 60 * 60 * 1000;
+export const ADS_BLOCKED_SESSION_KEY = 'cgpa_ads_blocked';
 export const REWARDED_AD_UNIT_PATH = '';
 
 const mountedSlots = new WeakSet();
@@ -319,7 +320,16 @@ function renderPreviewSlot(slotEl, doc, slotId, viewportWidth) {
   mountIntoFrame(slotEl, box);
 }
 
+function rememberAdsBlocked(win) {
+  try {
+    win?.sessionStorage?.setItem(ADS_BLOCKED_SESSION_KEY, '1');
+  } catch {
+    // Ignore blocked storage
+  }
+}
+
 function markSlotBlocked(slotEl, meta, win) {
+  rememberAdsBlocked(win);
   collapseSlotWithoutShift(slotEl, win);
   trackAdEvent(win, 'ad_slot_unfilled', {
     ...meta,
